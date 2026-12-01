@@ -83,6 +83,8 @@ export function AdminMfaEnrollment({
   const [success, setSuccess] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isExistingFactor, setIsExistingFactor] = useState(hasServerVerifiedFactor);
+  const [unverifiedFactorIds, setUnverifiedFactorIds] = useState<string[]>([]);
+  const [clearingUnverified, setClearingUnverified] = useState(false);
   const [totpDisabledInSupabase, setTotpDisabledInSupabase] = useState(initialMfaDisabled);
 
   // Recovery panel state (strictly gated by identity verification + explicit confirmation)
@@ -208,48 +210,44 @@ export function AdminMfaEnrollment({
           }
         }
 
-        // 3. Remove ONLY stale unverified TOTP factors BEFORE enrolling cleanly (explicitly check errors)
+        // 3. Preserve all existing factors — NEVER delete existing factors automatically!
         const allFactors = factorsData?.all || [];
-        for (const factor of allFactors) {
-          if (factor.status === "unverified") {
-            const { error: unenrollErr } = await withTimeout(
-              supabase.auth.mfa.unenroll({ factorId: factor.id }),
-              MFA_TIMEOUT_MS,
-              "Timed out cleaning up incomplete authenticator setup."
-            );
-            if (mySeq !== initSeqRef.current) return;
-            if (unenrollErr) {
-              console.warn("[MFA_UNVERIFIED_CLEANUP_WARN]", unenrollErr.message);
-            }
-          }
-        }
+        const existingUnverified = allFactors.filter((f) => f.status === "unverified");
+        setUnverifiedFactorIds(existingUnverified.map((f) => f.id));
 
-        // 4. Enroll single fresh Supabase TOTP factor (with explicit issuer and collision-safe friendlyName)
+        // 4. Enroll single fresh Supabase TOTP factor with collision-safe name
         setIsExistingFactor(false);
+        const existingNames = new Set(
+          allFactors.map((f) => (f.friendly_name || "").trim().toLowerCase()).filter(Boolean)
+        );
         const baseName = `MockMate Admin (${userRole})`;
+        const uniqueSuffix = new Date().toISOString().slice(11, 19).replace(/:/g, "");
+        const candidateFriendlyName = existingNames.has(baseName.toLowerCase())
+          ? `${baseName} #${uniqueSuffix}`
+          : baseName;
+
         let enrollRes = await withTimeout(
           supabase.auth.mfa.enroll({
             factorType: "totp",
             issuer: "MockMate",
-            friendlyName: baseName,
+            friendlyName: candidateFriendlyName,
           }),
           MFA_TIMEOUT_MS,
           "Timed out generating authenticator QR code. Please retry."
         );
         if (mySeq !== initSeqRef.current) return;
 
-        // Retry once with unique suffix ONLY if friendlyName conflicted
+        // Retry once with unique timestamp suffix ONLY if friendlyName still collided
         if (
           enrollRes.error &&
           ((enrollRes.error as any)?.code === "mfa_factor_name_conflict" ||
             enrollRes.error.message?.toLowerCase().includes("friendly name"))
         ) {
-          const uniqueSuffix = new Date().toISOString().slice(11, 19).replace(/:/g, "");
           enrollRes = await withTimeout(
             supabase.auth.mfa.enroll({
               factorType: "totp",
               issuer: "MockMate",
-              friendlyName: `${baseName} #${uniqueSuffix}`,
+              friendlyName: `${baseName} #${Date.now().toString().slice(-6)}`,
             }),
             MFA_TIMEOUT_MS,
             "Timed out generating authenticator QR code. Please retry."
@@ -543,6 +541,31 @@ export function AdminMfaEnrollment({
     }
   };
 
+  const handleExplicitClearUnverified = async () => {
+    if (unverifiedFactorIds.length === 0) return;
+    setClearingUnverified(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      for (const id of unverifiedFactorIds) {
+        const { error: unenrollErr } = await withTimeout(
+          supabase.auth.mfa.unenroll({ factorId: id }),
+          MFA_TIMEOUT_MS,
+          "Timed out removing incomplete authenticator setup."
+        );
+        if (unenrollErr) {
+          throw new Error(unenrollErr.message);
+        }
+      }
+      setUnverifiedFactorIds([]);
+      await initMfa({ bypassLock: true });
+    } catch (err: any) {
+      setError(formatMfaErrorMessage(err, { phase: "init" }));
+    } finally {
+      setClearingUnverified(false);
+    }
+  };
+
   const activeFactorSummary = verifiedFactors.find((f) => f.id === factorId);
 
   return (
@@ -669,14 +692,30 @@ export function AdminMfaEnrollment({
               <span className="break-words min-w-0 leading-relaxed">{error}</span>
             </div>
             {!qrCodeSvg && !isExistingFactor && (
-              <button
-                type="button"
-                onClick={() => initMfa({ bypassLock: true })}
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-muted hover:bg-border text-foreground font-semibold transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Retry</span>
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => initMfa({ bypassLock: true })}
+                  className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-muted hover:bg-border text-foreground font-semibold transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+                {unverifiedFactorIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={clearingUnverified}
+                    onClick={handleExplicitClearUnverified}
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold transition-colors disabled:opacity-50"
+                  >
+                    <span>
+                      {clearingUnverified
+                        ? "Removing Incomplete Setups..."
+                        : `Remove ${unverifiedFactorIds.length} Incomplete Unverified Setup(s)`}
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

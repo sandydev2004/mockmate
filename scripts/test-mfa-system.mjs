@@ -76,12 +76,11 @@ async function waitForServer(baseUrl, timeoutMs = 45000) {
 function killProc(proc) {
   if (!proc || proc.killed) return;
   try {
-    proc.kill("SIGTERM");
-    setTimeout(() => {
-      try {
-        if (!proc.killed) proc.kill("SIGKILL");
-      } catch {}
-    }, 600).unref();
+    if (process.platform === "win32" && proc.pid) {
+      spawn("taskkill", ["/F", "/T", "/PID", String(proc.pid)], { stdio: "ignore" }).unref();
+    } else {
+      proc.kill("SIGTERM");
+    }
   } catch {}
 }
 
@@ -164,6 +163,11 @@ async function runMfaTests() {
   assert(!mfaComp.includes("SUPABASE_SERVICE_ROLE_KEY"), "Client component must never reference service_role");
   assert(!mfaComp.includes("createAdminClient"), "Client component must never import admin client");
   assert(
+    !mfaComp.includes("for (const factor of allFactors)") &&
+      mfaComp.includes("NEVER delete existing factors automatically"),
+    "Client enrollment must NEVER auto-delete existing factors on load"
+  );
+  assert(
     !/console\.\w+\([^)]*(secretKey|verifyCode|recoveryCredential|totp\.secret|qr_code)/.test(mfaComp),
     "Client component must never console-log secretKey, codes, QR, or credentials"
   );
@@ -183,6 +187,7 @@ async function runMfaTests() {
       env: {
         ...process.env,
         NODE_ENV: "development",
+        NEXT_DIST_DIR: ".next-test-mfa",
         ADMIN_REQUIRE_MFA: "",
         ADMIN_RECOVERY_KEY: "test-server-recovery-key-987654",
         NEXT_PUBLIC_SUPABASE_URL: "https://mockmate-demo.supabase.co",

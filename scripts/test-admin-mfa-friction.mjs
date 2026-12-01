@@ -48,12 +48,11 @@ async function waitForServer(baseUrl, timeoutMs = 45000) {
 function killProc(proc) {
   if (!proc || proc.killed) return;
   try {
-    proc.kill("SIGTERM");
-    setTimeout(() => {
-      try {
-        if (!proc.killed) proc.kill("SIGKILL");
-      } catch {}
-    }, 600).unref();
+    if (process.platform === "win32" && proc.pid) {
+      spawn("taskkill", ["/F", "/T", "/PID", String(proc.pid)], { stdio: "ignore" }).unref();
+    } else {
+      proc.kill("SIGTERM");
+    }
   } catch {}
 }
 
@@ -188,6 +187,7 @@ async function runTests() {
       env: {
         ...process.env,
         NODE_ENV: "development",
+        NEXT_DIST_DIR: ".next-test-friction",
         ADMIN_REQUIRE_MFA: "",
         NEXT_PUBLIC_SUPABASE_URL: "https://mockmate-demo.supabase.co",
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "mockmate-demo-anon-key",

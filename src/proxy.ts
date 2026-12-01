@@ -9,7 +9,7 @@ function hasSupabaseAuthCookie(request: NextRequest): boolean {
   );
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const rawPathname = request.nextUrl.pathname;
 
   // Skip static assets defensively if matched

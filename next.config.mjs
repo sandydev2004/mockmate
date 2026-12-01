@@ -1,6 +1,7 @@
 import { withSentryConfig } from "@sentry/nextjs/config";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   reactStrictMode: false,
   serverExternalPackages: ["pdf-parse"],
   webpack: (config) => {

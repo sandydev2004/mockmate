@@ -33,7 +33,11 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-test-mfa/types/**/*.ts",
+    ".next-test-mfa/dev/types/**/*.ts",
+    ".next-test-friction/types/**/*.ts",
+    ".next-test-friction/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

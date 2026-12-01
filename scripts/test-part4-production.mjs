@@ -234,7 +234,10 @@ async function runPart4Tests() {
   assert(adminAuthCode.includes("getAdminMfaState"), "Admin auth must share cached getAdminMfaState");
   assert(adminAuthCode.includes("[ADMIN_GUARD_TIMING]"), "Admin guard must log timing breakdown");
 
-  const mwCode = fs.readFileSync(path.join(process.cwd(), "src/middleware.ts"), "utf-8");
+  const proxyPath = fs.existsSync(path.join(process.cwd(), "src/proxy.ts"))
+    ? path.join(process.cwd(), "src/proxy.ts")
+    : path.join(process.cwd(), "src/middleware.ts");
+  const mwCode = fs.readFileSync(proxyPath, "utf-8");
   assert(mwCode.includes("next-router-prefetch"), "Middleware must skip RSC prefetch requests");
   assert(mwCode.includes("hasSupabaseAuthCookie"), "Middleware must keep /admin check cookie-only and lightweight");
   assert(mwCode.includes('rawPathname === "/admin/"'), "Middleware must normalize /admin/ trailing slash");
