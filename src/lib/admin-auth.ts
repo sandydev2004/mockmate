@@ -1,8 +1,20 @@
+import * as React from "react";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, CurrentUser } from "@/lib/auth";
+import {
+  getCurrentUser,
+  CurrentUser,
+  withServerTimeout,
+  AUTH_SERVER_TIMEOUT_MS,
+  AuthTimeoutError,
+} from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+
+const rscCache: <T extends (...args: any[]) => any>(fn: T) => T =
+  typeof (React as any).cache === "function"
+    ? (React as any).cache
+    : (fn) => fn;
 import {
   AdminPermission,
   AdminRole,
@@ -10,6 +22,7 @@ import {
   isAdminRole,
 } from "@/lib/admin-permissions";
 import { ADMIN_CONFIG } from "@/lib/admin-config";
+import { getSafeAdminRedirectPath } from "@/lib/auth-guards";
 
 // In-memory rate limiting and lockout tracking
 interface LockoutRecord {
@@ -331,20 +344,105 @@ export async function verifyAdminApi(req: NextRequest): Promise<CurrentUser | nu
   return result.success ? result.user : null;
 }
 
+export interface AdminMfaState {
+  currentLevel: string | null;
+  nextLevel: string | null;
+  aalError: string | null;
+  verifiedFactorId: string | null;
+  mfaDisabled: boolean;
+  factorsError: string | null;
+  mfaAalMs: number;
+  mfaFactorsMs: number;
+}
+
+/**
+ * Per-request memoized (React cache) MFA verifier for /admin and /admin/mfa.
+ * Guarantees AT MOST ONE mfa.getAuthenticatorAssuranceLevel() per request and runs
+ * factor listing in parallel when needed (e.g. on /admin/mfa), with a 5-second timeout.
+ */
+export const getAdminMfaState = rscCache(
+  async (includeFactors: boolean = false): Promise<AdminMfaState> => {
+    const t0 = performance.now();
+    const supabase = await createClient();
+
+    if (includeFactors) {
+      const [aalRes, factorsRes] = await withServerTimeout(
+        Promise.all([
+          supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+          supabase.auth.mfa.listFactors(),
+        ]),
+        AUTH_SERVER_TIMEOUT_MS,
+        "supabase.auth.mfa.check"
+      );
+
+      const elapsed = Math.round(performance.now() - t0);
+      const aalMsg = aalRes.error?.message || null;
+      const facMsg = factorsRes.error?.message || null;
+      const disabledCheck = `${aalMsg || ""} ${facMsg || ""}`.toLowerCase();
+      const mfaDisabled =
+        disabledCheck.includes("not allowed") ||
+        disabledCheck.includes("disabled") ||
+        disabledCheck.includes("not enabled") ||
+        (factorsRes.error as any)?.code === "mfa_factor_type_not_allowed";
+
+      const verifiedFactor = factorsRes.data?.totp?.find((f) => f.status === "verified");
+
+      return {
+        currentLevel: aalRes.data?.currentLevel || null,
+        nextLevel: aalRes.data?.nextLevel || null,
+        aalError: aalMsg,
+        verifiedFactorId: verifiedFactor?.id || null,
+        mfaDisabled,
+        factorsError: facMsg,
+        mfaAalMs: elapsed,
+        mfaFactorsMs: elapsed,
+      };
+    }
+
+    const aalRes = await withServerTimeout(
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+      AUTH_SERVER_TIMEOUT_MS,
+      "supabase.auth.mfa.getAuthenticatorAssuranceLevel"
+    );
+    const elapsed = Math.round(performance.now() - t0);
+
+    return {
+      currentLevel: aalRes.data?.currentLevel || null,
+      nextLevel: aalRes.data?.nextLevel || null,
+      aalError: aalRes.error?.message || null,
+      verifiedFactorId: null,
+      mfaDisabled: false,
+      factorsError: null,
+      mfaAalMs: elapsed,
+      mfaFactorsMs: 0,
+    };
+  }
+);
+
 /**
  * Server-side helper for page/layout components:
  * Renders 404 if caller is not an admin.
  * If caller is an admin but has NOT enrolled in MFA / not at AAL2, redirects to /admin/mfa.
  */
 export async function requireAdminPage(currentPath?: string): Promise<CurrentUser> {
+  const tGuard0 = performance.now();
+
+  const tUser0 = performance.now();
   const user = await getCurrentUser();
+  const userAndProfileMs = Math.round(performance.now() - tUser0);
 
   if (!user) {
+    console.log(
+      `[ADMIN_GUARD_TIMING] path=${currentPath || "/admin"} userAndProfileMs=${userAndProfileMs} outcome=redirect_login`
+    );
     logAdminDenial("No active session / unauthenticated on admin page", { path: currentPath });
     redirect(`/login?redirect=${encodeURIComponent(currentPath || "/admin")}`);
   }
 
   if (!isAdminRole(user.role)) {
+    console.log(
+      `[ADMIN_GUARD_TIMING] path=${currentPath || "/admin"} userAndProfileMs=${userAndProfileMs} outcome=denied_non_admin`
+    );
     logAdminDenial(`Role '${user.role}' is not allowed to access admin pages`, {
       path: currentPath,
       userId: user.id,
@@ -355,6 +453,9 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
   }
 
   if (user.is_suspended) {
+    console.log(
+      `[ADMIN_GUARD_TIMING] path=${currentPath || "/admin"} userAndProfileMs=${userAndProfileMs} outcome=denied_suspended`
+    );
     logAdminDenial("Admin account is suspended on admin page", {
       path: currentPath,
       userId: user.id,
@@ -364,7 +465,7 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
     notFound();
   }
 
-  // Detect whether caller is on or targeting /admin/mfa across currentPath and all server headers
+  // Detect whether caller is on or targeting /admin/mfa across currentPath and server headers
   let detectedPath = currentPath || "";
   try {
     const headersList = (await headers()) as any;
@@ -375,21 +476,28 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       headersList.get("next-url") ||
       headersList.get("x-matched-path") ||
       "";
-    const referer = headersList.get("referer") || "";
-    if (!detectedPath && referer.includes("/admin/mfa")) {
-      detectedPath = "/admin/mfa";
-    }
   } catch {}
 
   const isMfaTarget =
     detectedPath === "/admin/mfa" ||
-    detectedPath.startsWith("/admin/mfa") ||
-    detectedPath.includes("/mfa");
+    detectedPath.startsWith("/admin/mfa/") ||
+    detectedPath.startsWith("/admin/mfa?");
 
   // If already on or targeting MFA page, allow rendering immediately without loop!
   if (isMfaTarget) {
+    console.log(
+      `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} totalMs=${Math.round(
+        performance.now() - tGuard0
+      )} outcome=allow_mfa_page`
+    );
     return user;
   }
+
+  const safeAdminRedirect = getSafeAdminRedirectPath(detectedPath, "/admin");
+  const mfaRedirectUrl =
+    safeAdminRedirect !== "/admin"
+      ? `/admin/mfa?redirect=${encodeURIComponent(safeAdminRedirect)}`
+      : "/admin/mfa?redirect=%2Fadmin";
 
   // Non-production test header check
   if (process.env.NODE_ENV !== "production") {
@@ -406,10 +514,7 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
             role: user.role,
             aal,
           });
-          const redirectTarget = detectedPath && detectedPath !== "/admin/mfa" && !detectedPath.includes("/mfa")
-            ? `/admin/mfa?redirect=${encodeURIComponent(detectedPath)}`
-            : "/admin/mfa";
-          redirect(redirectTarget);
+          redirect(mfaRedirectUrl);
         }
         return user;
       }
@@ -420,31 +525,49 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
     }
   }
 
-  // Live Supabase MFA verification
+  // Live Supabase MFA verification (single cached call + 5s timeout)
   try {
-    const supabase = await createClient();
-    const { data: aalData, error: aalErr } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aalErr || aalData?.currentLevel !== "aal2") {
+    const mfaState = await getAdminMfaState(false);
+    const totalMs = Math.round(performance.now() - tGuard0);
+
+    if (mfaState.aalError || mfaState.currentLevel !== "aal2") {
+      console.log(
+        `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${totalMs} aal=${mfaState.currentLevel || "aal1"} outcome=redirect_mfa`
+      );
       logAdminDenial(
-        `Session is at '${aalData?.currentLevel || "aal1"}', AAL2 required. Redirecting admin to /admin/mfa`,
+        `Session is at '${mfaState.currentLevel || "aal1"}', AAL2 required. Redirecting admin to /admin/mfa`,
         {
           path: detectedPath,
           userId: user.id,
           email: user.email,
           role: user.role,
-          aal: aalData?.currentLevel,
-          error: aalErr,
+          aal: mfaState.currentLevel,
+          error: mfaState.aalError,
         }
       );
-      const redirectTarget = detectedPath && detectedPath !== "/admin/mfa" && !detectedPath.includes("/mfa")
-        ? `/admin/mfa?redirect=${encodeURIComponent(detectedPath)}`
-        : "/admin/mfa";
-      redirect(redirectTarget);
+      redirect(mfaRedirectUrl);
     }
+
+    console.log(
+      `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${totalMs} aal=aal2 outcome=allow_admin`
+    );
   } catch (err: any) {
     if (err?.digest?.startsWith("NEXT_REDIRECT")) {
       throw err;
     }
+    if (err instanceof AuthTimeoutError) {
+      console.error(
+        `[ADMIN_GUARD_TIMING] path=${detectedPath} totalMs=${Math.round(
+          performance.now() - tGuard0
+        )} outcome=timeout error=${err.message}`
+      );
+      throw err;
+    }
+    console.error(
+      `[ADMIN_GUARD_TIMING] path=${detectedPath} totalMs=${Math.round(
+        performance.now() - tGuard0
+      )} outcome=mfa_error`
+    );
     logAdminDenial("Exception querying MFA assurance level in requireAdminPage", {
       path: detectedPath,
       userId: user.id,
@@ -452,7 +575,7 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       role: user.role,
       error: err,
     });
-    notFound();
+    redirect(mfaRedirectUrl);
   }
 
   return user;

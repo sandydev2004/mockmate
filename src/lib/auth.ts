@@ -1,9 +1,36 @@
+import * as React from "react";
 import { createClient } from "./supabase/server";
 import { createAdminClient } from "./supabase/admin";
 import { headers } from "next/headers";
 import { appStore } from "./store";
-
 import { UserRole } from "@/types";
+
+const rscCache: <T extends (...args: any[]) => any>(fn: T) => T =
+  typeof (React as any).cache === "function"
+    ? (React as any).cache
+    : (fn) => fn;
+
+export const AUTH_SERVER_TIMEOUT_MS = 5000;
+
+export class AuthTimeoutError extends Error {
+  constructor(message = "Authentication check timed out after 5 seconds.") {
+    super(message);
+    this.name = "AuthTimeoutError";
+  }
+}
+
+export async function withServerTimeout<T>(
+  promise: PromiseLike<T>,
+  ms: number = AUTH_SERVER_TIMEOUT_MS,
+  stepLabel: string = "auth_step"
+): Promise<T> {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new AuthTimeoutError(`Server step '${stepLabel}' timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+}
 
 export const ADMIN_EMAILS = new Set(
   [
@@ -23,11 +50,13 @@ export interface CurrentUser {
 }
 
 /**
- * Gets the authenticated user from Supabase session or Authorization Bearer header.
- * No mock users or demo fallbacks.
- * Returns null if the user is unauthenticated.
+ * Per-request memoized (React cache) authentication & profile resolver.
+ * Guarantees AT MOST ONE supabase.auth.getUser() and ONE profiles query per request
+ * across RootLayout, AdminLayout, and Server Component pages.
  */
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+export const getCurrentUser = rscCache(async (): Promise<CurrentUser | null> => {
+  const tStart = performance.now();
+
   // Support local test simulation when Supabase remote URL is unreachable
   if (process.env.NODE_ENV !== "production") {
     try {
@@ -79,10 +108,16 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       // In contexts where headers() cannot be called
     }
 
+    const tUser0 = performance.now();
     const {
       data: { user },
       error: authError,
-    } = await (token ? supabase.auth.getUser(token) : supabase.auth.getUser());
+    } = await withServerTimeout(
+      token ? supabase.auth.getUser(token) : supabase.auth.getUser(),
+      AUTH_SERVER_TIMEOUT_MS,
+      "supabase.auth.getUser"
+    );
+    const getUserMs = Math.round(performance.now() - tUser0);
 
     if (authError || !user) {
       return null;
@@ -96,16 +131,21 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     const isSuperAdminEmail = Boolean(userEmail && ADMIN_EMAILS.has(userEmail));
     let effectiveRole: UserRole = isSuperAdminEmail ? "super_admin" : "user";
 
-    // Fetch live credits, role, and suspension status from profiles table
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("credits, full_name, role, is_suspended")
-      .eq("id", user.id)
-      .single();
+    // Single profile query (with 5s timeout)
+    const tProf0 = performance.now();
+    const { data: profile, error: profileError } = await withServerTimeout(
+      supabase
+        .from("profiles")
+        .select("credits, full_name, role, is_suspended")
+        .eq("id", user.id)
+        .single(),
+      AUTH_SERVER_TIMEOUT_MS,
+      "profiles.select"
+    );
+    const profileMs = Math.round(performance.now() - tProf0);
 
     if (profileError) {
       console.warn("[AUTH] Profile fetch warning:", profileError.message);
-      // Self-heal: If profile row is missing (PGRST116), create it with 1 credit immediately
       if (profileError.code === "PGRST116" || profileError.message?.includes("0 rows")) {
         try {
           const adminClient = createAdminClient();
@@ -142,7 +182,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       : ((profile?.role as UserRole) || "user");
     const finalCandidateName = profile?.full_name || candidateName;
 
-    // If super admin email has not been updated in DB profile yet, update it in background
+    // Background role sync if super_admin email isn't synced yet in DB
     if (isSuperAdminEmail && profile && profile.role !== "super_admin") {
       try {
         const adminClient = createAdminClient();
@@ -154,8 +194,6 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
             ({ error }: any) => {
               if (error) {
                 console.warn("[AUTH] Auto-promote profile warning:", error.message);
-              } else {
-                console.log(`[AUTH] Auto-promoted ${user.email} to super_admin in Supabase.`);
               }
             },
             (e: any) => console.warn("[AUTH] Auto-promote profile exception:", e)
@@ -163,6 +201,13 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       } catch {
         // Safe fallback
       }
+    }
+
+    const totalMs = Math.round(performance.now() - tStart);
+    if (isAdminOrElevated(effectiveRole)) {
+      console.log(
+        `[ADMIN_AUTH_TIMING] step=getCurrentUser getUserMs=${getUserMs} profileMs=${profileMs} totalMs=${totalMs} role=${effectiveRole}`
+      );
     }
 
     return {
@@ -174,8 +219,18 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       is_suspended: !!profile?.is_suspended,
       email_confirmed_at: user.email_confirmed_at,
     };
-  } catch (err) {
-    console.error("[AUTH] Error resolving user session:", err);
+  } catch (err: any) {
+    if (err?.digest === "DYNAMIC_SERVER_USAGE") {
+      throw err;
+    }
+    if (err instanceof AuthTimeoutError) {
+      throw err;
+    }
+    console.error("[AUTH] Error resolving user session:", err?.message || err);
     return null;
   }
+});
+
+function isAdminOrElevated(role: UserRole): boolean {
+  return role === "support" || role === "admin" || role === "super_admin";
 }

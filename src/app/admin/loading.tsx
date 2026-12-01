@@ -2,87 +2,91 @@ import { Skeleton, SkeletonTableRow } from "@/components/loading";
 
 export default function AdminOverviewLoading() {
   return (
-    <div className="space-y-8" role="status" aria-busy="true">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-2">
-          <Skeleton className="h-7 w-48" />
-          <Skeleton className="h-4 w-64" />
-        </div>
-        <Skeleton className="h-9 w-28 rounded-lg" />
-      </div>
-
-      {/* 4 Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div
-            key={i}
-            className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="w-8 h-8 rounded-lg" />
-            </div>
-            <Skeleton className="h-8 w-16" />
+    <div className="min-h-screen bg-background text-foreground flex w-full" role="status" aria-busy="true">
+      {/* Desktop Sidebar Skeleton */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-border bg-card p-4 space-y-6">
+        <div className="flex items-center gap-2.5 pb-4 border-b border-border">
+          <Skeleton className="w-8 h-8 rounded-lg" />
+          <div className="space-y-1.5">
+            <Skeleton className="h-4 w-24" />
             <Skeleton className="h-3 w-28" />
           </div>
-        ))}
-      </div>
+        </div>
+        <div className="space-y-2">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full rounded-xl" />
+          ))}
+        </div>
+      </aside>
 
-      {/* Overview Chart & System Health */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 space-y-4">
-          <div className="flex justify-between items-center">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-6 w-20 rounded" />
+      {/* Main Column Skeleton */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar Skeleton */}
+        <header className="h-16 border-b border-border bg-card px-4 sm:px-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-8 w-8 rounded-lg lg:hidden" />
+            <div className="space-y-1.5">
+              <Skeleton className="h-3 w-24 hidden sm:block" />
+              <Skeleton className="h-5 w-32" />
+            </div>
           </div>
-          <div className="h-56 flex items-end gap-3 pt-6 border-b border-slate-200 dark:border-slate-800 pb-2">
-            {[30, 45, 60, 40, 75, 90, 80].map((h, i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-2">
-                <Skeleton className="w-full rounded-t" style={{ height: `${h}%` }} />
-                <Skeleton className="h-2.5 w-6" />
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-9 w-9 rounded-lg" />
+            <Skeleton className="h-9 w-28 rounded-xl" />
+          </div>
+        </header>
+
+        {/* Overview Content Skeleton */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 bg-surface/50">
+          <div className="max-w-7xl mx-auto space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-2">
+                <Skeleton className="h-7 w-48" />
+                <Skeleton className="h-4 w-72" />
               </div>
-            ))}
-          </div>
-        </div>
+              <Skeleton className="h-9 w-28 rounded-xl" />
+            </div>
 
-        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 space-y-4">
-          <Skeleton className="h-5 w-32" />
-          <div className="space-y-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 space-y-2">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-3 w-36" />
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Recent table */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 overflow-hidden">
-        <div className="p-6 border-b border-slate-200 dark:border-slate-800">
-          <Skeleton className="h-5 w-44" />
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/30">
-                <th className="py-3 px-4"><Skeleton className="h-3 w-20" /></th>
-                <th className="py-3 px-4"><Skeleton className="h-3 w-16" /></th>
-                <th className="py-3 px-4"><Skeleton className="h-3 w-16" /></th>
-                <th className="py-3 px-4"><Skeleton className="h-3 w-12" /></th>
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: 3 }).map((_, i) => (
-                <SkeletonTableRow key={i} cols={4} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="p-5 rounded-xl border border-border bg-card space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <Skeleton className="h-4 w-28" />
+                    <Skeleton className="w-8 h-8 rounded-lg" />
+                  </div>
+                  <Skeleton className="h-8 w-20" />
+                  <Skeleton className="h-3 w-36" />
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="p-5 rounded-xl border border-border bg-card h-56 flex flex-col justify-between">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-36 w-full rounded-lg" />
+              </div>
+              <div className="p-5 rounded-xl border border-border bg-card h-56 flex flex-col justify-between">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-36 w-full rounded-lg" />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card overflow-hidden">
+              <table className="w-full text-left">
+                <tbody>
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <SkeletonTableRow key={i} cols={4} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </main>
       </div>
-      <span className="sr-only">Loading admin overview...</span>
+      <span className="sr-only">Loading admin console...</span>
     </div>
   );
 }

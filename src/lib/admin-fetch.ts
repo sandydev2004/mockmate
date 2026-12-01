@@ -1,3 +1,5 @@
+import { getSafeAdminRedirectPath } from "@/lib/auth-guards";
+
 export interface AdminFetchResult<T> {
   data: T | null;
   error: string | null;
@@ -38,8 +40,7 @@ export async function adminFetch<T>(
       // Handle MFA / Step-up authentication requirement: redirect to /admin/mfa
       if (res.status === 403 && (code === "MFA_REQUIRED" || body?.mfa_required)) {
         if (typeof window !== "undefined") {
-          const currentPath = window.location.pathname;
-          const redirectTarget = currentPath && currentPath !== "/admin/mfa" ? currentPath : "/admin";
+          const redirectTarget = getSafeAdminRedirectPath(window.location.pathname, "/admin");
           window.location.href = `/admin/mfa?redirect=${encodeURIComponent(redirectTarget)}`;
         }
         return {

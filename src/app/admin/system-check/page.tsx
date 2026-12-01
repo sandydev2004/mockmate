@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  ShieldCheck,
   Database,
   KeyRound,
   CheckCircle2,
@@ -11,11 +10,12 @@ import {
   RefreshCw,
   Copy,
   Check,
-  Server,
   Lock,
 } from "lucide-react";
 import { adminFetch } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
+import { AdminBadge, AdminPageHeader } from "@/components/admin/AdminUi";
+import { Skeleton } from "@/components/loading";
 
 interface SystemCheckData {
   status: string;
@@ -74,26 +74,21 @@ export default function AdminSystemCheckPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-            <Server className="w-6 h-6 text-indigo-400" />
-            System & Database Diagnostics
-          </h1>
-          <p className="text-sm text-slate-400">
-            Verify tables, columns, Supabase MFA connectivity, and environment variables. (Super Admin only)
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={runCheck}
-          disabled={loading || retrying}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading || retrying ? "animate-spin" : ""}`} />
-          {retrying ? "Running Diagnostics..." : "Run Health Check"}
-        </button>
-      </div>
+      <AdminPageHeader
+        title="System & Database Diagnostics"
+        description="Verify required tables, RLS connectivity, Supabase MFA availability, and environment variables (Super Admin only)."
+        actions={
+          <button
+            type="button"
+            onClick={runCheck}
+            disabled={loading || retrying}
+            className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || retrying ? "animate-spin" : ""}`} />
+            <span>{retrying ? "Running..." : "Run Health Check"}</span>
+          </button>
+        }
+      />
 
       {error ? (
         <AdminErrorState
@@ -104,129 +99,126 @@ export default function AdminSystemCheckPage() {
           isRetrying={retrying}
         />
       ) : loading ? (
-        <div className="space-y-4 animate-pulse">
-          <div className="h-28 bg-slate-900 border border-slate-800 rounded-xl"></div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="h-64 bg-slate-900 border border-slate-800 rounded-xl"></div>
-            <div className="h-64 bg-slate-900 border border-slate-800 rounded-xl"></div>
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Skeleton className="h-64 w-full rounded-xl" />
+          <Skeleton className="h-64 w-full rounded-xl" />
         </div>
       ) : data ? (
         <div className="space-y-6">
-          {/* Summary Banner */}
-          <div className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="p-4 rounded-xl bg-card border border-border shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              {data.status === "healthy" ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+              )}
               <div>
-                <p className="font-semibold text-white">Diagnostics Completed</p>
-                <p className="text-slate-400">Checked at {new Date(data.timestamp).toLocaleTimeString()}</p>
+                <h2 className="text-sm font-bold text-foreground">
+                  Overall Status:{" "}
+                  <span className="uppercase">{data.status === "healthy" ? "Healthy" : "Action Needed"}</span>
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Checked at {new Date(data.timestamp).toLocaleString()}
+                </p>
               </div>
             </div>
-            <div className="text-slate-400">
-              Admin: <span className="text-white font-medium">{data.admin.email}</span> (
-              <span className="text-indigo-400 font-semibold">{data.admin.role}</span>)
-            </div>
+            <AdminBadge tone="indigo">{data.admin.role}</AdminBadge>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Database Tables */}
-            <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Database className="w-4 h-4 text-indigo-400" />
-                Database Schema Tables
-              </h2>
-              <div className="space-y-2">
+            <div className="p-5 rounded-xl bg-card border border-border shadow-sm space-y-4">
+              <div className="flex items-center gap-2 border-b border-border pb-3">
+                <Database className="w-4 h-4 text-accent-text" />
+                <h3 className="text-sm font-semibold text-foreground">Database Tables &amp; Columns</h3>
+              </div>
+              <div className="space-y-2.5">
                 {Object.entries(data.tables).map(([tableName, info]) => (
                   <div
                     key={tableName}
-                    className="p-3 rounded-lg bg-slate-950 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-xl bg-surface border border-border flex items-center justify-between gap-2 text-xs"
                   >
-                    <div>
-                      <div className="font-mono text-slate-200">{tableName}</div>
-                      {info.verifiedColumns && (
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          cols: {info.verifiedColumns}
+                    <div className="min-w-0">
+                      <div className="font-mono font-semibold text-foreground">{tableName}</div>
+                      {info.error ? (
+                        <div className="text-rose-600 dark:text-rose-400 text-[11px] truncate">
+                          {info.error}
+                        </div>
+                      ) : (
+                        <div className="text-muted-foreground text-[11px] truncate">
+                          Rows: {info.rowCount}
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 self-end sm:self-auto">
-                      <span className="text-slate-400">{info.rowCount} rows</span>
-                      {info.status === "ok" ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Healthy
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
-                          <XCircle className="w-3.5 h-3.5" /> {info.status}
-                        </span>
-                      )}
-                    </div>
+                    <AdminBadge tone={info.status === "ok" ? "success" : "danger"}>
+                      {info.status === "ok" ? "OK" : info.status}
+                    </AdminBadge>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Environment Variables & MFA */}
             <div className="space-y-6">
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-amber-400" />
-                  Environment Secrets Presence (Values Masked)
-                </h2>
+              <div className="p-5 rounded-xl bg-card border border-border shadow-sm space-y-3">
+                <div className="flex items-center gap-2 border-b border-border pb-3">
+                  <Lock className="w-4 h-4 text-accent-text" />
+                  <h3 className="text-sm font-semibold text-foreground">MFA / TOTP</h3>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-secondary">{data.mfa.note}</span>
+                  <AdminBadge tone={data.mfa.enabled ? "success" : "warning"}>
+                    {data.mfa.enabled ? "Ready" : "Check"}
+                  </AdminBadge>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-xl bg-card border border-border shadow-sm space-y-3">
+                <div className="flex items-center gap-2 border-b border-border pb-3">
+                  <KeyRound className="w-4 h-4 text-accent-text" />
+                  <h3 className="text-sm font-semibold text-foreground">Environment Variables (Names Only)</h3>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {data.envVars.map((env) => (
+                  {data.envVars.map((ev) => (
                     <div
-                      key={env.name}
-                      className="p-2.5 rounded-lg bg-slate-950 border border-slate-800/80 flex items-center justify-between"
+                      key={ev.name}
+                      className="p-2.5 rounded-lg bg-surface border border-border flex items-center justify-between gap-2"
                     >
-                      <span className="font-mono text-[11px] text-slate-300 truncate mr-2" title={env.name}>
-                        {env.name}
+                      <span className="font-mono text-[11px] text-foreground truncate">
+                        {ev.name}
                       </span>
-                      {env.isSet ? (
-                        <span className="text-emerald-400 font-semibold text-[11px]">Configured</span>
+                      {ev.isSet ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       ) : (
-                        <span className="text-rose-400 font-semibold text-[11px]">Missing</span>
+                        <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                       )}
                     </div>
                   ))}
                 </div>
               </div>
-
-              {/* MFA Handshake */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-2 text-xs">
-                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-indigo-400" />
-                  Supabase Multi-Factor Authentication
-                </h2>
-                <p className="text-slate-400">{data.mfa.note}</p>
-              </div>
             </div>
           </div>
 
-          {/* Idempotent SQL Generator */}
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Idempotent SQL Fix Script</h2>
-                <p className="text-xs text-slate-400">
-                  Execute this in the Supabase SQL editor if any database tables or columns are missing.
-                </p>
+          {data.idempotentSql && (
+            <div className="p-5 rounded-xl bg-card border border-border shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-foreground">Idempotent Schema Repair SQL</h3>
+                <button
+                  type="button"
+                  onClick={handleCopySql}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-surface border border-border hover:bg-muted text-xs font-medium text-foreground inline-flex items-center gap-1.5"
+                >
+                  {copied ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copied ? "Copied" : "Copy SQL"}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleCopySql}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white transition-colors"
-              >
-                {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                {copied ? "Copied SQL!" : "Copy SQL Script"}
-              </button>
+              <pre className="p-3 rounded-xl bg-surface border border-border font-mono text-[11px] text-secondary overflow-x-auto max-h-60">
+                {data.idempotentSql}
+              </pre>
             </div>
-            <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-64">
-              {data.idempotentSql}
-            </pre>
-          </div>
+          )}
         </div>
       ) : null}
     </div>

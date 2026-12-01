@@ -63,6 +63,13 @@ export const GET = withAdminApi(async (adminUser, req: NextRequest) => {
         page,
         limit,
         totalPages: 1,
+        summary: {
+          totalCount: 0,
+          paidCount: 0,
+          failedCount: 0,
+          pendingCount: 0,
+          paidRevenueInr: 0,
+        },
       });
     }
 
@@ -109,12 +116,23 @@ export const GET = withAdminApi(async (adminUser, req: NextRequest) => {
       };
     });
 
+    const summary = {
+      totalCount: count || enhanced.length,
+      paidCount: enhanced.filter((p) => p.status === "paid").length,
+      failedCount: enhanced.filter((p) => p.status === "failed").length,
+      pendingCount: enhanced.filter((p) => p.status === "created").length,
+      paidRevenueInr: enhanced
+        .filter((p) => p.status === "paid")
+        .reduce((acc, p) => acc + (p.amount_inr || 0), 0),
+    };
+
     return NextResponse.json({
       payments: enhanced,
       total: count || enhanced.length,
       page,
       limit,
       totalPages: Math.ceil((count || enhanced.length) / limit) || 1,
+      summary,
     });
   } catch (err: any) {
     console.error("[ADMIN_PAYMENTS_ERROR]", err);

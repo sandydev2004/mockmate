@@ -1,473 +1,441 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
+import { CREDIT_PACKS } from "@/lib/razorpay";
 import { HeroInteractive } from "@/components/landing/HeroInteractive";
 import { FaqAccordion } from "@/components/landing/FaqAccordion";
 import { StickyMobileCTA } from "@/components/landing/StickyMobileCTA";
 import { SocialProofSection } from "@/components/landing/SocialProofSection";
 import {
   Sparkles,
-  Zap,
   Target,
   ShieldCheck,
   Code2,
   FileText,
-  Clock,
   ArrowRight,
   CheckCircle2,
   Award,
   BarChart3,
   Lock,
+  Cpu,
+  MessageSquare,
+  Briefcase,
+  Layers,
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = {
+  title: "MockMate — AI Mock Interviews for Indian Campus Placements",
+  description:
+    "Practice DSA, Core CS and HR rounds, get instant feedback, and see exactly what to improve. In English or Hinglish.",
+  openGraph: {
+    title: "MockMate — AI Mock Interviews for Indian Campus Placements",
+    description:
+      "Practice DSA coding with a live code runner, CS fundamentals, system design basics, and HR rounds. 1 free interview credit on signup.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "MockMate — AI Mock Interviews for Campus Placements",
+    description:
+      "Practice DSA, Core CS and HR rounds with instant feedback in English or Hinglish.",
+  },
+};
+
 export default async function LandingPage() {
-  // If candidate is already authenticated, directly redirect them to dashboard
+  // Redirect authenticated visitors straight to their dashboard
   const user = await getCurrentUser();
   if (user) {
     redirect("/dashboard");
   }
 
-  // Structured Data / JSON-LD for SEO & Rich Snippets
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://mockmate.ai/#website",
-        "url": "https://mockmate.ai",
-        "name": "MockMate AI",
-        "description": "AI-powered mock placement interviews and instant evaluation for engineering students.",
-        "potentialAction": {
-          "@type": "SearchAction",
-          "target": "https://mockmate.ai/?q={search_term_string}",
-          "query-input": "required name=search_term_string"
-        }
-      },
-      {
-        "@type": "SoftwareApplication",
-        "@id": "https://mockmate.ai/#software",
-        "name": "MockMate",
-        "applicationCategory": "EducationalApplication",
-        "operatingSystem": "All modern web browsers",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "INR"
-        },
-        "description": "Realistic campus placement technical & HR mock interviews with on-device proctoring and comprehensive scoring."
-      },
-      {
-        "@type": "FAQPage",
-        "@id": "https://mockmate.ai/#faq",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Is it really free?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes, completely! Every new engineering student gets 1 free full-length mock interview credit right upon signup. You get full access to the AI interviewer, live code editor, proctoring simulation, and the complete 100-point performance feedback report. No credit card, debit card, or UPI details are ever asked."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Do I need a camera?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No, a camera is never mandatory! You can choose between two modes: Practice Mode (100% camera-free, relaxed) or Proctored Mode (simulates strict placement tests like TCS iON). Even in Proctored Mode, face and presence detection is processed purely on-device in your browser. Video is never recorded, uploaded, or stored on servers."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Is my resume safe?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "100% safe and private. When you upload your resume (PDF), our parser strictly extracts your listed projects and technical skills in memory so the AI interviewer can ask relevant cross-questions. Your data is encrypted, never shared or sold, and you can delete your uploaded resumes and interview logs anytime."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Which companies and rounds are covered?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "MockMate covers Service Giants (TCS NQT/Digital, Infosys DSE/SP, Wipro Turbo, Cognizant GenC), Tier-1 Product Companies (Amazon, Microsoft, Swiggy), and Tech Startups (CRED, Zepto, Razorpay). We support DSA Coding, CS Fundamentals (OS/DBMS/CN), System Design (HLD/LLD), and HR / Behavioral rounds (STAR framework)."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does it work on mobile?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes! MockMate is designed mobile-first. You can comfortably take conversational CS fundamentals and HR rounds directly from your smartphone browser (Chrome, Safari, Brave), using voice dictation or text, and view your scorecards anywhere."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can I practice in Hinglish?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Haan bilkul! Indian campus placement interviewers test technical concepts, not Shakespearean English. MockMate's AI understands natural technical Hinglish. You can speak or type in English or Hinglish without penalty — evaluation focuses on problem-solving logic and core concepts."
-            }
-          }
-        ]
-      }
-    ]
-  };
+  const paymentsEnabled = process.env.PAYMENTS_ENABLED === "true";
+  const starterPack = CREDIT_PACKS.starter;
+  const proPack = CREDIT_PACKS.pro;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-indigo-500/30 selection:text-indigo-200">
-      {/* Structured data injection */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
-
-      {/* 1. HERO SECTION */}
-      <section className="relative pt-24 pb-16 md:pt-32 md:pb-24 overflow-hidden border-b border-slate-900">
-        {/* Subtle background glow */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-indigo-500/10 rounded-full blur-[120px] pointer-events-none -z-10" />
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
+      {/* 2. HERO SECTION */}
+      <section className="py-12 sm:py-16 lg:py-24 border-b border-border bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <HeroInteractive />
         </div>
       </section>
 
-      {/* 2. PROBLEM / BENEFIT STRIP */}
-      <section className="py-12 bg-slate-900/50 border-b border-slate-800/80">
+      {/* 3. WHY MOCKMATE (3 CARDS) */}
+      <section className="py-16 sm:py-20 bg-surface border-b border-border">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
-            <div className="flex items-start gap-4 p-4 rounded-xl bg-slate-950/60 border border-slate-800">
-              <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-200 text-base">Practice Without Nervousness</h3>
-                <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-                  Simulate high-pressure campus placement rounds in private until your responses feel natural and confident.
-                </p>
-              </div>
-            </div>
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              Why MockMate
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Built for focused placement preparation
+            </h2>
+          </div>
 
-            <div className="flex items-start gap-4 p-4 rounded-xl bg-slate-950/60 border border-slate-800">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
                 <Target className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="font-semibold text-slate-200 text-base">Know Exactly What to Fix</h3>
-                <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-                  Get actionable metrics on structure, code complexity, and clarity instead of vague polite rejection emails.
-                </p>
-              </div>
+              <h3 className="text-lg font-bold text-foreground">Real interview rounds</h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Rehearse DSA coding, Core CS (OS, DBMS, CN), system design basics, and HR rounds styled after campus hiring drives.
+              </p>
             </div>
 
-            <div className="flex items-start gap-4 p-4 rounded-xl bg-slate-950/60 border border-slate-800">
-              <div className="w-10 h-10 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0">
-                <Code2 className="w-5 h-5" />
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
+                <BarChart3 className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="font-semibold text-slate-200 text-base">DSA + HR + Core CS Coverage</h3>
-                <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-                  Target service drive patterns (TCS, Infosys) or deep product problem solving (Amazon, startups) with one tool.
-                </p>
+              <h3 className="text-lg font-bold text-foreground">Instant, specific feedback</h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Get structured scores, strengths, and concrete improvement tips on your code complexity and explanation right after finishing.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-success-soft text-success-foreground flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
               </div>
+              <h3 className="text-lg font-bold text-foreground">Practice without pressure</h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Use relaxed Practice mode with no camera at your own pace, or switch to Proctored mode when you want test-day discipline.
+              </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3. HOW IT WORKS (3 STEPS) */}
-      <section id="how-it-works" className="py-20 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20">
-        <div className="text-center max-w-2xl mx-auto mb-16">
-          <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 mb-3">
-            Simple 3-Step Routine
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            How to prepare with MockMate
-          </h2>
-          <p className="text-slate-400 mt-3 text-base sm:text-lg">
-            Go from zero confidence to interview-ready in three straightforward steps.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 relative">
-          {/* Step 1 */}
-          <div className="flex flex-col p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition relative">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-lg mb-5 shadow-lg shadow-indigo-600/30">
-              1
-            </div>
-            <h3 className="text-xl font-semibold text-white mb-2">Choose your target drive</h3>
-            <p className="text-sm text-slate-400 leading-relaxed mb-4">
-              Pick your target role (Software Engineer, Backend, Frontend, QA), company type (Service or Product), and difficulty level.
-            </p>
-            <div className="mt-auto pt-4 border-t border-slate-800 text-xs text-indigo-400 font-medium flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Tailors questions to campus syllabus
-            </div>
-          </div>
-
-          {/* Step 2 */}
-          <div className="flex flex-col p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition relative">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-lg mb-5 shadow-lg shadow-indigo-600/30">
-              2
-            </div>
-            <h3 className="text-xl font-semibold text-white mb-2">Take the AI interview</h3>
-            <p className="text-sm text-slate-400 leading-relaxed mb-4">
-              Speak or type answers, write live code, and respond to smart follow-up questions tailored to your previous responses.
-            </p>
-            <div className="mt-auto pt-4 border-t border-slate-800 text-xs text-indigo-400 font-medium flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Practice mode or Proctored mode
-            </div>
-          </div>
-
-          {/* Step 3 */}
-          <div className="flex flex-col p-6 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition relative">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-lg mb-5 shadow-lg shadow-indigo-600/30">
-              3
-            </div>
-            <h3 className="text-xl font-semibold text-white mb-2">Get score & improvement report</h3>
-            <p className="text-sm text-slate-400 leading-relaxed mb-4">
-              Review your composite score out of 100, spot logical flaws, inspect ideal solution references, and practice again.
-            </p>
-            <div className="mt-auto pt-4 border-t border-slate-800 text-xs text-indigo-400 font-medium flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Instant feedback within 30 seconds
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. FEATURES GRID (MAX 6 CARDS) */}
-      <section className="py-16 bg-slate-900/40 border-y border-slate-800/80">
+      {/* 4. HOW IT WORKS (3 NUMBERED STEPS) */}
+      <section
+        id="how-it-works"
+        className="py-16 sm:py-24 bg-background border-b border-border scroll-mt-20"
+      >
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-14">
-            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700 mb-3">
-              Engineered For Campus Placement
+          <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              How it works
             </span>
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Everything you need to clear the round
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Ready for your next drive in three steps
             </h2>
-            <p className="text-slate-400 mt-2 text-base">
-              Designed specifically around the hiring rounds of top tier recruiters.
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm flex flex-col space-y-4">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 text-white font-bold flex items-center justify-center text-base shadow-sm">
+                1
+              </div>
+              <h3 className="text-lg font-bold text-foreground">
+                Choose role, company style and difficulty
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Select your target role, round focus, difficulty level, and optional resume upload to tailor the interview questions.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm flex flex-col space-y-4">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 text-white font-bold flex items-center justify-center text-base shadow-sm">
+                2
+              </div>
+              <h3 className="text-lg font-bold text-foreground">
+                Take the interview (chat, code, optional voice)
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Answer via chat or voice in English or Hinglish, solve coding tasks in the integrated editor, and respond to follow-ups.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm flex flex-col space-y-4">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 text-white font-bold flex items-center justify-center text-base shadow-sm">
+                3
+              </div>
+              <h3 className="text-lg font-bold text-foreground">
+                Get your score and improvement report
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Inspect your overall score breakdown, review strengths, and follow actionable recommendations before your actual placement interview.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. ROUNDS COVERED */}
+      <section
+        id="features"
+        className="py-16 sm:py-24 bg-surface border-b border-border scroll-mt-20"
+      >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              Rounds covered
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Complete technical &amp; HR round coverage
+            </h2>
+            <p className="text-sm sm:text-base text-secondary">
+              Everything you need to practice across coding tests, core concepts, and resume deep-dives.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* Card 1 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
                 <Code2 className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Live Coding & DSA Editor</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Write, run, and debug your code live in Python, Java, C++, or JavaScript with syntax highlight.
+              <h3 className="text-lg font-bold text-foreground">
+                DSA and coding with a code runner
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Write, execute, and verify algorithmic solutions against test cases while explaining time and space complexity.
               </p>
             </div>
 
-            {/* Card 2 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
-                <ShieldCheck className="w-5 h-5" />
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
+                <Cpu className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Real Proctoring Simulation</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Simulate actual company test environments with tab-switch limits, fullscreen locks, and strike counters.
+              <h3 className="text-lg font-bold text-foreground">
+                CS fundamentals (OS, DBMS, CN)
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Test your understanding of deadlocks, normalization, indexing, SQL joins, TCP/IP, and OOP principles.
               </p>
             </div>
 
-            {/* Card 3 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
-                <Sparkles className="w-5 h-5" />
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
+                <Layers className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Context-Aware Follow-ups</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                The AI probes your time complexity and edge cases like an interviewer rather than reading static scripts.
+              <h3 className="text-lg font-bold text-foreground">System design basics</h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Practice foundational HLD and LLD trade-offs including caching, database scaling, and API structure.
               </p>
             </div>
 
-            {/* Card 4 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
-                <BarChart3 className="w-5 h-5" />
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
+                <MessageSquare className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Instant 100-Point Report</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Inspect clear metrics for technical correctness, clarity, and foundational CS concepts.
+              <h3 className="text-lg font-bold text-foreground">
+                HR and behavioural (STAR)
+              </h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Rehearse teamwork, conflict resolution, project ownership, and placement fit questions using STAR structure.
               </p>
             </div>
 
-            {/* Card 5 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
+                <Briefcase className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-bold text-foreground">Resume-based questions</h3>
+              <p className="text-sm text-secondary leading-relaxed">
+                Upload your PDF resume to get realistic cross-questions based on your own projects, stack, and internships.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent-soft-foreground flex items-center justify-center">
                 <FileText className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Resume-Based Questioning</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Upload your resume to receive tailored questions on your exact projects, tech stack, and internships.
-              </p>
-            </div>
-
-            {/* Card 6 */}
-            <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 transition group">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
-                <Clock className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-semibold text-white mb-1.5">Available 24/7 On Any Device</h3>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Practice late at night before your campus drive from any mobile phone, tablet, or laptop browser.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. SAMPLE FEEDBACK REPORT PREVIEW */}
-      <section id="sample-report" className="py-20 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 mb-3">
-            Transparency
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            What your feedback report looks like
-          </h2>
-          <p className="text-slate-400 mt-2 text-base">
-            Every mock interview generates a detailed report within 30 seconds of submission.
-          </p>
-        </div>
-
-        {/* Report Card Mockup */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 shadow-2xl p-6 sm:p-8 overflow-hidden relative">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-slate-800">
-            <div>
-              <span className="inline-block px-2.5 py-0.5 rounded text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase tracking-wide">
-                Sample report
-              </span>
-              <h3 className="text-xl font-bold text-white mt-1">
-                Frontend & DSA Mock Interview — SDE-1
+              <h3 className="text-lg font-bold text-foreground">
+                Resume tailoring for a job description
               </h3>
-              <p className="text-xs text-slate-400">Duration: 24 mins • Target: Tier-1 Product Company</p>
-            </div>
-
-            <div className="flex items-center gap-3 bg-slate-950 px-5 py-3 rounded-xl border border-slate-800">
-              <div>
-                <div className="text-xs text-slate-400 font-medium">Composite Score</div>
-                <div className="text-2xl font-bold text-emerald-400">84 / 100</div>
-              </div>
-              <Award className="w-7 h-7 text-emerald-400 shrink-0" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-6">
-            <div className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800">
-              <div className="text-xs text-slate-400">Problem Solving & DSA</div>
-              <div className="text-lg font-bold text-white mt-0.5">88%</div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
-                <div className="w-[88%] h-full bg-emerald-500 rounded-full" />
-              </div>
-            </div>
-            <div className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800">
-              <div className="text-xs text-slate-400">Technical Clarity & Core CS</div>
-              <div className="text-lg font-bold text-white mt-0.5">82%</div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
-                <div className="w-[82%] h-full bg-indigo-500 rounded-full" />
-              </div>
-            </div>
-            <div className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800">
-              <div className="text-xs text-slate-400">Communication & Structure</div>
-              <div className="text-lg font-bold text-white mt-0.5">81%</div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
-                <div className="w-[81%] h-full bg-cyan-500 rounded-full" />
-              </div>
-            </div>
-          </div>
-
-          {/* 3 Actionable Tips */}
-          <div>
-            <h4 className="text-sm font-semibold uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-2">
-              <Zap className="w-4 h-4 text-amber-400" /> Top 3 Specific Improvement Tips
-            </h4>
-            <div className="space-y-3">
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 text-sm">
-                <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 font-bold text-xs">
-                  1
-                </div>
-                <div className="text-slate-300 leading-snug">
-                  <strong className="text-white font-medium">State time & space bounds first:</strong> In the Two-Pointer question, you jumped directly into code. State your proposed O(N) time and O(1) auxiliary space before typing.
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 text-sm">
-                <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 font-bold text-xs">
-                  2
-                </div>
-                <div className="text-slate-300 leading-snug">
-                  <strong className="text-white font-medium">Cover boundary edge cases explicitly:</strong> Make sure to mention behavior on empty arrays and duplicate values before concluding your solution.
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 text-sm">
-                <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 font-bold text-xs">
-                  3
-                </div>
-                <div className="text-slate-300 leading-snug">
-                  <strong className="text-white font-medium">Structure HR questions with STAR:</strong> When asked about your final year project conflict, describe the specific Situation and measurable Result rather than generic teamwork statements.
-                </div>
-              </div>
+              <p className="text-sm text-secondary leading-relaxed">
+                Compare your resume against a target job description to surface missing keywords and strengthen bullet points.
+              </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 6. TRUST & PRIVACY */}
-      <section className="py-16 bg-slate-900/40 border-y border-slate-800/80">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-3">
-              <Lock className="w-3.5 h-3.5" /> Honest Privacy Guarantee
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              Your privacy always comes first
+      {/* 6. SAMPLE REPORT PREVIEW */}
+      <section
+        id="sample-report"
+        className="py-16 sm:py-24 bg-background border-b border-border scroll-mt-20"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              Sample report
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              See what your feedback report includes
             </h2>
-            <p className="text-slate-400 mt-2 text-sm">
-              We build tools to empower students, not to harvest sensitive personal recordings.
+            <p className="text-sm sm:text-base text-secondary">
+              Every completed interview generates a clear scorecard, highlights your strengths, and gives specific next steps.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="rounded-2xl border border-border bg-card shadow-lg p-5 sm:p-8 space-y-6">
+            {/* Report Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-border">
+              <div className="space-y-1 min-w-0">
+                <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-soft text-success-foreground uppercase tracking-wide">
+                  Sample report
+                </span>
+                <h3 className="text-lg sm:text-xl font-bold text-foreground">
+                  SDE Mock Interview — DSA &amp; Core CS
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground">
+                  Practice Round • Medium Difficulty
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 bg-surface px-5 py-3 rounded-xl border border-border">
+                <div>
+                  <div className="text-xs text-muted-foreground font-medium">Composite Score</div>
+                  <div className="text-2xl font-extrabold text-foreground">84 / 100</div>
+                </div>
+                <Award className="w-7 h-7 text-accent-text shrink-0" />
+              </div>
+            </div>
+
+            {/* Category Scores */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl bg-surface border border-border space-y-2">
+                <div className="text-xs font-medium text-muted-foreground">Problem Solving &amp; DSA</div>
+                <div className="text-lg font-bold text-foreground">88%</div>
+                <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+                  <div className="w-[88%] h-full bg-emerald-600 dark:bg-emerald-400 rounded-full" />
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-surface border border-border space-y-2">
+                <div className="text-xs font-medium text-muted-foreground">Core CS Clarity</div>
+                <div className="text-lg font-bold text-foreground">82%</div>
+                <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+                  <div className="w-[82%] h-full bg-indigo-600 dark:bg-indigo-400 rounded-full" />
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-surface border border-border space-y-2">
+                <div className="text-xs font-medium text-muted-foreground">Communication</div>
+                <div className="text-lg font-bold text-foreground">81%</div>
+                <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+                  <div className="w-[81%] h-full bg-violet-600 dark:bg-violet-400 rounded-full" />
+                </div>
+              </div>
+            </div>
+
+            {/* Strengths & Three Improvement Tips */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="p-5 rounded-xl bg-surface border border-border space-y-3">
+                <h4 className="text-sm font-bold text-foreground uppercase tracking-wider">
+                  Strengths
+                </h4>
+                <ul className="space-y-2.5 text-sm text-secondary">
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                    <span>Identified optimal sliding window approach instead of O(n²) brute force.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                    <span>Explained DBMS indexing trade-offs clearly with concrete examples.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="p-5 rounded-xl bg-surface border border-border space-y-3">
+                <h4 className="text-sm font-bold text-foreground uppercase tracking-wider">
+                  3 Improvement Tips
+                </h4>
+                <ol className="space-y-2.5 text-sm text-secondary">
+                  <li className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-accent-soft text-accent-soft-foreground text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <span>State time and space complexity upfront before writing code.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-accent-soft text-accent-soft-foreground text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <span>Dry-run empty array and duplicate-element edge cases out loud.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-accent-soft text-accent-soft-foreground text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      3
+                    </span>
+                    <span>Quantify project outcomes when answering behavioural questions with STAR.</span>
+                  </li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. PRIVACY AND FAIRNESS */}
+      <section
+        id="privacy"
+        className="py-16 sm:py-24 bg-surface border-b border-border scroll-mt-20"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-success-soft text-success-foreground">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Privacy &amp; fairness</span>
+            </div>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Designed with student privacy in mind
+            </h2>
+            <p className="text-sm sm:text-base text-secondary">
+              Clear rules on how camera checks, practice sessions, and your interview data work.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-sm flex items-start gap-3.5">
+              <ShieldCheck className="w-5 h-5 text-accent-text shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-semibold text-white">On-Device Face Processing</h4>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  In Proctored Mode, camera frames are evaluated locally in your browser. Video streams are never sent or stored on our servers.
+                <h3 className="text-sm sm:text-base font-bold text-foreground">
+                  Camera is optional and only used in Proctored mode
+                </h3>
+                <p className="text-xs sm:text-sm text-secondary mt-1 leading-relaxed">
+                  Enable Proctored mode only when you want to rehearse strict assessment conditions.
                 </p>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-sm flex items-start gap-3.5">
+              <Lock className="w-5 h-5 text-success-foreground shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-semibold text-white">Practice Mode Without Camera</h4>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Prefer practicing with zero camera permissions? Switch to Practice Mode anytime with a single toggle.
+                <h3 className="text-sm sm:text-base font-bold text-foreground">
+                  Video stays on your device
+                </h3>
+                <p className="text-xs sm:text-sm text-secondary mt-1 leading-relaxed">
+                  Camera presence checks run locally in your browser; video is never uploaded or stored on our servers.
                 </p>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-sm flex items-start gap-3.5">
+              <Sparkles className="w-5 h-5 text-accent-text shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-semibold text-white">Standard Integrity Signals</h4>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Only metadata (tab switch count, fullscreen status) is logged to build your report. No background keylogging.
+                <h3 className="text-sm sm:text-base font-bold text-foreground">
+                  Practice mode needs no camera
+                </h3>
+                <p className="text-xs sm:text-sm text-secondary mt-1 leading-relaxed">
+                  Switch to Practice mode before starting an interview for a completely camera-free session.
                 </p>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-sm flex items-start gap-3.5">
+              <CheckCircle2 className="w-5 h-5 text-success-foreground shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-semibold text-white">You Control Your History</h4>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Delete your past interview records, resumes, or profile data whenever you wish directly from your account.
+                <h3 className="text-sm sm:text-base font-bold text-foreground">
+                  You control your data
+                </h3>
+                <p className="text-xs sm:text-sm text-secondary mt-1 leading-relaxed">
+                  You can delete your interview data from your dashboard / account settings whenever you choose.
                 </p>
               </div>
             </div>
@@ -475,198 +443,190 @@ export default async function LandingPage() {
         </div>
       </section>
 
-      {/* 7. PRICING SECTION */}
-      <section id="pricing" className="py-20 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20">
-        <div className="text-center max-w-2xl mx-auto mb-14">
-          <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 mb-3">
-            Transparent Indian Pricing
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Affordable for every student budget
-          </h2>
-          <p className="text-slate-400 mt-2 text-base">
-            Start completely free. Pay only as you practice more. No recurring monthly subscriptions.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {/* Tier 1: Free Trial */}
-          <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-slate-900/60 border border-slate-800 relative hover:border-slate-700 transition">
-            <div className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
-              Free Trial
-            </div>
-            <div className="mt-4 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold text-white">₹0</span>
-              <span className="text-sm text-slate-400">/ forever</span>
-            </div>
-            <p className="text-sm text-slate-400 mt-2">
-              Ideal to experience an authentic AI interview before your drive.
+      {/* 8. PRICING */}
+      <section
+        id="pricing"
+        className="py-16 sm:py-24 bg-background border-b border-border scroll-mt-20"
+      >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              Pricing in INR (₹)
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Start free, pay only for extra packs
+            </h2>
+            <p className="text-sm sm:text-base text-secondary">
+              One free mock interview on signup. No subscriptions or hidden renewals.
             </p>
-
-            <ul className="mt-6 space-y-3 text-sm text-slate-300">
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                1 complete mock interview credit
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Instant 100-point feedback report
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Practice & Proctored mode access
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                No credit/debit card required
-              </li>
-            </ul>
-
-            <div className="mt-8 pt-4 border-t border-slate-800">
-              <Link
-                href="/register"
-                className="block w-full py-2.5 px-4 rounded-xl text-center font-medium text-sm bg-slate-800 hover:bg-slate-700 text-white transition"
-              >
-                Sign up free
-              </Link>
-            </div>
           </div>
 
-          {/* Tier 2: Starter Pack (Highlighted) */}
-          <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-indigo-950/30 border-2 border-indigo-500 relative shadow-xl shadow-indigo-500/10">
-            <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-indigo-600 text-white">
-              Most Popular
-            </div>
-            <div className="text-sm font-semibold text-indigo-300 uppercase tracking-wider">
-              Starter Pack
-            </div>
-            <div className="mt-4 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold text-white">₹99</span>
-              <span className="text-sm text-slate-400">one-time</span>
-            </div>
-            <p className="text-sm text-slate-400 mt-2">
-              Great for cracking 1-2 upcoming company placement drives.
-            </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8 items-stretch">
+            {/* Free Interview */}
+            <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-card border border-border shadow-sm">
+              <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                Free Interview
+              </div>
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-4xl font-extrabold text-foreground">₹0</span>
+                <span className="text-sm text-muted-foreground">/ 1 free credit</span>
+              </div>
+              <p className="text-sm text-secondary mt-2">
+                Full mock interview + instant evaluation report to try MockMate before your drive.
+              </p>
 
-            <ul className="mt-6 space-y-3 text-sm text-slate-300">
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <strong>3 full-length interview credits</strong>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Just ₹33 per full interview
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                All technical & HR rounds
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Credits never expire
-              </li>
-            </ul>
+              <ul className="mt-6 space-y-3 text-sm text-secondary flex-1">
+                <li className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                  <span>1 complete mock interview credit</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                  <span>DSA code runner, CS fundamentals, or HR</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                  <span>Practice or Proctored mode</span>
+                </li>
+              </ul>
 
-            <div className="mt-8 pt-4 border-t border-indigo-900/60">
-              <Link
-                href="/register?plan=starter"
-                className="block w-full py-2.5 px-4 rounded-xl text-center font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-600/30"
-              >
-                Get 3 interviews for ₹99
-              </Link>
+              <div className="mt-8 pt-4 border-t border-border">
+                <Link
+                  href="/register"
+                  className="min-h-[44px] w-full flex items-center justify-center py-2.5 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white transition-all shadow-sm"
+                >
+                  Start free interview
+                </Link>
+              </div>
             </div>
-          </div>
 
-          {/* Tier 3: Placement Pro */}
-          <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-slate-900/60 border border-slate-800 relative hover:border-slate-700 transition">
-            <div className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
-              Placement Pro
+            {/* Starter Pack */}
+            <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-card border-2 border-indigo-600 dark:border-indigo-500 shadow-lg relative">
+              <div className="text-xs font-bold text-accent-text uppercase tracking-wider">
+                {starterPack.name}
+              </div>
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-4xl font-extrabold text-foreground">₹{starterPack.price}</span>
+                <span className="text-sm text-muted-foreground">one-time</span>
+              </div>
+              <p className="text-sm text-secondary mt-2">{starterPack.description}</p>
+
+              <ul className="mt-6 space-y-3 text-sm text-secondary flex-1">
+                {starterPack.features.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-8 pt-4 border-t border-border">
+                {paymentsEnabled ? (
+                  <Link
+                    href="/pricing?pack=starter"
+                    className="min-h-[44px] w-full flex items-center justify-center py-2.5 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white transition-all shadow-sm"
+                  >
+                    Buy {starterPack.credits} interviews — ₹{starterPack.price}
+                  </Link>
+                ) : (
+                  <span className="min-h-[44px] w-full flex items-center justify-center py-2.5 px-4 rounded-xl font-semibold text-sm bg-muted text-muted-foreground border border-border">
+                    Coming soon
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="mt-4 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold text-white">₹249</span>
-              <span className="text-sm text-slate-400">one-time</span>
-            </div>
-            <p className="text-sm text-slate-400 mt-2">
-              Complete season preparation covering service and product companies.
-            </p>
 
-            <ul className="mt-6 space-y-3 text-sm text-slate-300">
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <strong>10 full-length interview credits</strong>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Just ₹24.9 per full interview
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Resume Tailor analysis included
-              </li>
-              <li className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                Priority AI response generation
-              </li>
-            </ul>
+            {/* Placement Pro Pack */}
+            <div className="flex flex-col p-6 sm:p-8 rounded-2xl bg-card border border-border shadow-sm">
+              <div className="text-xs font-bold text-accent-text uppercase tracking-wider">
+                {proPack.name}
+              </div>
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-4xl font-extrabold text-foreground">₹{proPack.price}</span>
+                <span className="text-sm text-muted-foreground">one-time</span>
+              </div>
+              <p className="text-sm text-secondary mt-2">{proPack.description}</p>
 
-            <div className="mt-8 pt-4 border-t border-slate-800">
-              <Link
-                href="/register?plan=pro"
-                className="block w-full py-2.5 px-4 rounded-xl text-center font-medium text-sm bg-slate-800 hover:bg-slate-700 text-white transition"
-              >
-                Get 10 interviews for ₹249
-              </Link>
+              <ul className="mt-6 space-y-3 text-sm text-secondary flex-1">
+                {proPack.features.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-success-foreground shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-8 pt-4 border-t border-border">
+                {paymentsEnabled ? (
+                  <Link
+                    href="/pricing?pack=pro"
+                    className="min-h-[44px] w-full flex items-center justify-center py-2.5 px-4 rounded-xl font-semibold text-sm bg-foreground text-background hover:opacity-90 transition-opacity"
+                  >
+                    Buy {proPack.credits} interviews — ₹{proPack.price}
+                  </Link>
+                ) : (
+                  <span className="min-h-[44px] w-full flex items-center justify-center py-2.5 px-4 rounded-xl font-semibold text-sm bg-muted text-muted-foreground border border-border">
+                    Coming soon
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 8. SOCIAL PROOF SECTION (Strictly conditionally rendered) */}
+      {/* Optional real social proof (omitted cleanly when empty) */}
       <SocialProofSection />
 
-      {/* 9. FAQ ACCORDION (6 precise items) */}
-      <section id="faq" className="py-20 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 scroll-mt-20">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700 mb-3">
-            Got Questions?
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Frequently Asked Questions
-          </h2>
-          <p className="text-slate-400 mt-2 text-base">
-            Everything you need to know about MockMate before taking your first interview.
-          </p>
-        </div>
+      {/* 9. FAQ ACCORDION */}
+      <section
+        id="faq"
+        className="py-16 sm:py-24 bg-surface border-b border-border scroll-mt-20"
+      >
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-accent-soft text-accent-soft-foreground">
+              FAQ
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+              Frequently asked questions
+            </h2>
+            <p className="text-sm sm:text-base text-secondary">
+              Clear answers about free credits, camera privacy, resume safety, and Hinglish support.
+            </p>
+          </div>
 
-        <FaqAccordion />
+          <FaqAccordion />
+        </div>
       </section>
 
       {/* 10. FINAL CALL-TO-ACTION BAND */}
-      <section className="py-20 bg-gradient-to-b from-slate-900 to-indigo-950/40 border-t border-slate-800">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Crack your campus placement with confidence
+      <section className="py-16 sm:py-24 bg-background">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
+          <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
+            Ready to practice for your campus placement?
           </h2>
-          <p className="text-slate-300 mt-4 max-w-xl mx-auto text-base sm:text-lg">
-            Join thousands of engineering students practicing technical and HR rounds on MockMate.
+          <p className="text-secondary max-w-xl mx-auto text-base sm:text-lg leading-relaxed">
+            Take your first AI mock interview in English or Hinglish and get an instant breakdown of what to sharpen next.
           </p>
 
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
             <Link
               href="/register"
-              className="w-full sm:w-auto px-8 py-3.5 rounded-xl font-semibold text-base bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 group"
+              className="min-h-[48px] w-full sm:w-auto px-8 py-3.5 rounded-xl font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white transition-all inline-flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/20"
             >
-              Start your free mock interview
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              <span>Start your free mock interview</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </Link>
           </div>
-          <p className="text-xs text-slate-400 mt-3">
-            1 free interview credit included • No credit or debit card required
+
+          <p className="text-xs sm:text-sm text-muted-foreground">
+            1 free interview. No card needed.
           </p>
         </div>
       </section>
 
-      {/* Sticky Mobile CTA for mobile viewports */}
+      {/* Sticky Mobile CTA after hero */}
       <StickyMobileCTA />
     </div>
   );

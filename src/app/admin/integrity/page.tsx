@@ -1,26 +1,33 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import {
   ShieldAlert,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   ExternalLink,
   RefreshCw,
-  Video,
 } from "lucide-react";
 import { adminFetch } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
+import {
+  AdminBadge,
+  AdminEmptyState,
+  AdminPageHeader,
+} from "@/components/admin/AdminUi";
+import { InterviewDetailDrawer } from "@/components/admin/InterviewDetailDrawer";
+import { useAdminToast } from "@/components/admin/AdminToast";
+import { Skeleton } from "@/components/loading";
 
 export default function AdminIntegrityQueuePage() {
+  const toast = useAdminToast();
   const [queue, setQueue] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState<string | undefined>();
   const [retrying, setRetrying] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [selectedInterviewId, setSelectedInterviewId] = useState<string | null>(null);
 
   const fetchQueue = async () => {
     if (queue.length === 0) setLoading(true);
@@ -58,12 +65,11 @@ export default function AdminIntegrityQueuePage() {
           notes: `Quick review verdict from integrity queue: ${verdict}`,
         }),
       });
-
       if (!res.ok) throw new Error("Failed to submit verdict");
-      // Remove from queue
       setQueue((prev) => prev.filter((item) => item.id !== interviewId));
+      toast.success(`Session marked as ${verdict}.`);
     } catch (err: any) {
-      alert("Error: " + err.message);
+      toast.error(err?.message || "Failed to update verdict");
     } finally {
       setActionId(null);
     }
@@ -71,26 +77,26 @@ export default function AdminIntegrityQueuePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Integrity Review Queue</h1>
-          <p className="text-sm text-slate-400">
-            Sessions with High / Medium integrity risk or triggered auto-submits awaiting review.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-1.5 rounded-lg font-semibold">
-            {queue.length} Pending Actions
-          </span>
-          <button
-            onClick={fetchQueue}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </div>
+      <AdminPageHeader
+        title="Integrity Review Queue"
+        description="Sessions with High / Medium integrity risk or auto-submit triggers awaiting administrative review."
+        actions={
+          <>
+            <AdminBadge tone={queue.length > 0 ? "warning" : "success"}>
+              {queue.length} Pending
+            </AdminBadge>
+            <button
+              type="button"
+              onClick={fetchQueue}
+              disabled={retrying}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-card border border-border text-foreground hover:bg-muted inline-flex items-center gap-1.5 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${retrying ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
+          </>
+        }
+      />
 
       {error ? (
         <AdminErrorState
@@ -103,83 +109,83 @@ export default function AdminIntegrityQueuePage() {
       ) : loading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-24 rounded-xl bg-slate-900 border border-slate-800 animate-pulse"></div>
+            <Skeleton key={i} className="h-24 w-full rounded-xl" />
           ))}
         </div>
       ) : queue.length === 0 ? (
-        <div className="p-12 text-center bg-slate-900 border border-slate-800 rounded-xl space-y-3">
-          <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
-          <h2 className="text-base font-semibold text-white">Queue is Clear</h2>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            All flagged or high-risk candidate interviews have been reviewed and approved.
-          </p>
-        </div>
+        <AdminEmptyState
+          icon={ShieldAlert}
+          title="Review queue is clear"
+          description="All flagged or high-risk candidate interviews have been reviewed."
+        />
       ) : (
         <div className="space-y-3">
           {queue.map((item) => (
             <div
               key={item.id}
-              className="p-5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-slate-700 transition-colors"
+              className="p-5 rounded-xl bg-card border border-border shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
             >
-              <div className="space-y-1.5 flex-1">
+              <div className="space-y-2 flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                      item.risk_level === "High"
-                        ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                        : "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                    }`}
-                  >
+                  <AdminBadge tone={item.risk_level === "High" ? "danger" : "warning"}>
                     {item.risk_level} Risk ({item.risk_score})
+                  </AdminBadge>
+                  <AdminBadge tone="indigo">{String(item.round || "").toUpperCase()}</AdminBadge>
+                  <AdminBadge tone="neutral">{item.strikes ?? 0} strikes</AdminBadge>
+                  <span className="text-xs text-muted-foreground font-medium truncate">
+                    {item.user_email}
                   </span>
-                  <span className="font-semibold text-white uppercase text-xs">{item.round}</span>
-                  <span className="text-xs text-slate-400 font-medium">· {item.user_email}</span>
                 </div>
 
                 {item.auto_submit_reason && (
-                  <p className="text-xs text-amber-300">
-                    <strong>Auto-Submit Reason:</strong> {item.auto_submit_reason}
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
+                    <strong>Auto-Submit:</strong> {item.auto_submit_reason}
                   </p>
                 )}
 
                 {item.top_risk_reasons && item.top_risk_reasons.length > 0 && (
-                  <div className="flex flex-wrap gap-1 text-[11px] text-slate-400">
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
                     {item.top_risk_reasons.map((r: string, idx: number) => (
-                      <span key={idx} className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800">
+                      <span
+                        key={idx}
+                        className="px-2 py-0.5 rounded-md bg-surface border border-border text-secondary"
+                      >
                         {r}
                       </span>
                     ))}
                   </div>
                 )}
 
-                <div className="text-[11px] text-slate-500">
-                  Started: {new Date(item.started_at).toLocaleString()} · Strikes: {item.strikes}
+                <div className="text-[11px] text-muted-foreground">
+                  Started: {new Date(item.started_at).toLocaleString()}
                 </div>
               </div>
 
-              {/* Action buttons */}
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <Link
-                  href={`/admin/interviews/${item.id}`}
-                  className="px-3 py-1.5 rounded-lg border border-slate-800 text-xs text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1.5 transition-colors"
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedInterviewId(item.id)}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl border border-border bg-surface hover:bg-muted text-xs font-medium text-foreground inline-flex items-center gap-1.5 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Inspect Session</span>
-                </Link>
+                  <span>Inspect</span>
+                </button>
 
                 <button
+                  type="button"
                   disabled={actionId === item.id}
                   onClick={() => handleQuickVerdict(item.id, "approved")}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 flex items-center gap-1.5 transition-colors"
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Approve</span>
                 </button>
 
                 <button
+                  type="button"
                   disabled={actionId === item.id}
                   onClick={() => handleQuickVerdict(item.id, "flagged")}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50 flex items-center gap-1.5 transition-colors"
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   <span>Flag</span>
@@ -189,7 +195,14 @@ export default function AdminIntegrityQueuePage() {
           ))}
         </div>
       )}
+
+      <InterviewDetailDrawer
+        interviewId={selectedInterviewId}
+        onClose={() => setSelectedInterviewId(null)}
+        onReviewed={(reviewedId) => {
+          setQueue((prev) => prev.filter((item) => item.id !== reviewedId));
+        }}
+      />
     </div>
   );
 }
-

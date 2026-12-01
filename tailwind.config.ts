@@ -11,7 +11,33 @@ const config: Config = {
     extend: {
       colors: {
         background: "var(--background)",
+        surface: "var(--surface)",
         foreground: "var(--foreground)",
+        secondary: "var(--secondary-foreground)",
+        card: {
+          DEFAULT: "var(--card)",
+          foreground: "var(--card-foreground)",
+        },
+        muted: {
+          DEFAULT: "var(--muted)",
+          foreground: "var(--muted-foreground)",
+        },
+        border: "var(--border)",
+        input: "var(--input)",
+        primary: {
+          DEFAULT: "var(--primary)",
+          hover: "var(--primary-hover)",
+          foreground: "var(--primary-foreground)",
+        },
+        "accent-soft": {
+          DEFAULT: "var(--accent-soft)",
+          foreground: "var(--accent-soft-foreground)",
+        },
+        "accent-text": "var(--accent-text)",
+        "success-soft": {
+          DEFAULT: "var(--success-soft)",
+          foreground: "var(--success-foreground)",
+        },
         brand: {
           50: "#eef2ff",
           100: "#e0e7ff",
@@ -30,4 +56,3 @@ const config: Config = {
   plugins: [],
 };
 export default config;
-

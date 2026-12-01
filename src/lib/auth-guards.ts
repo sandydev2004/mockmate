@@ -144,4 +144,90 @@ export function getSafeRedirectPath(
   }
 }
 
+/**
+ * Validates that a redirect target for admin MFA is strictly a relative /admin path
+ * (not /admin/mfa, not //, not external URLs).
+ */
+export function getSafeAdminRedirectPath(
+  rawPath: string | null | undefined,
+  fallback: string = "/admin"
+): string {
+  const safe = getSafeRedirectPath(rawPath, fallback);
+  if (
+    safe === "/admin" ||
+    (safe.startsWith("/admin/") && !safe.startsWith("/admin/mfa"))
+  ) {
+    return safe;
+  }
+  return fallback;
+}
+
+/**
+ * Builds the origin allowlist for OAuth redirectTo from NEXT_PUBLIC_APP_URL
+ * plus localhost/127.0.0.1 in development.
+ */
+export function getAllowedAuthOrigins(envAppUrl?: string, nodeEnv?: string): string[] {
+  const allowed = new Set<string>();
+  const rawAppUrl = (envAppUrl ?? process.env.NEXT_PUBLIC_APP_URL ?? "").trim();
+
+  if (rawAppUrl) {
+    try {
+      const parsed = new URL(rawAppUrl);
+      allowed.add(parsed.origin);
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+
+  const effectiveEnv = nodeEnv ?? process.env.NODE_ENV;
+  if (effectiveEnv !== "production") {
+    allowed.add("http://localhost:3000");
+    allowed.add("http://127.0.0.1:3000");
+    allowed.add("http://localhost:3001");
+    allowed.add("http://127.0.0.1:3001");
+  }
+
+  return Array.from(allowed);
+}
+
+/**
+ * Validates a candidate origin (e.g. window.location.origin or request origin)
+ * against the configured allowlist so local testing stays on localhost and
+ * production stays on production.
+ */
+export function resolveAllowedAuthOrigin(
+  candidateOrigin: string | null | undefined,
+  envAppUrl?: string,
+  nodeEnv?: string
+): string {
+  const allowed = getAllowedAuthOrigins(envAppUrl, nodeEnv);
+
+  if (candidateOrigin) {
+    try {
+      const parsedOrigin = new URL(candidateOrigin).origin;
+      if (allowed.includes(parsedOrigin)) {
+        return parsedOrigin;
+      }
+      // Allow any localhost port in development
+      const effectiveEnv = nodeEnv ?? process.env.NODE_ENV;
+      if (
+        effectiveEnv !== "production" &&
+        (parsedOrigin.startsWith("http://localhost:") ||
+          parsedOrigin === "http://localhost" ||
+          parsedOrigin.startsWith("http://127.0.0.1:"))
+      ) {
+        return parsedOrigin;
+      }
+    } catch {
+      // Ignore invalid origin
+    }
+  }
+
+  if (allowed.length > 0) {
+    return allowed[0];
+  }
+
+  return candidateOrigin || "http://localhost:3000";
+}
+
 

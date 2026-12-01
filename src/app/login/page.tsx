@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Sparkles, ArrowRight, Mail, Lock, Eye, EyeOff, AlertCircle, CheckCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { resolveAllowedAuthOrigin } from "@/lib/auth-guards";
 import { Spinner, ButtonLoading } from "@/components/loading";
 
 function LoginContent() {
@@ -96,10 +97,10 @@ function LoginContent() {
       setGoogleLoading(true);
       setError(null);
       const supabase = createClient();
-      const origin =
-        typeof window !== "undefined" && window.location.origin
-          ? window.location.origin
-          : (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
+      const origin = resolveAllowedAuthOrigin(
+        typeof window !== "undefined" ? window.location.origin : undefined,
+        process.env.NEXT_PUBLIC_APP_URL
+      );
       const redirectTarget = searchParams.get("redirect") || searchParams.get("next");
       const redirectQuery =
         redirectTarget && redirectTarget.startsWith("/") && !redirectTarget.startsWith("//")

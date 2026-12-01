@@ -515,4 +515,7 @@ node --env-file=.env.local scripts/test-admin.mjs
 1. Push your code to GitHub.
 2. In Vercel, click **Add New Project** and select the repository.
 3. In **Environment Variables**, add all keys from `.env.local`.
-4. Click **Deploy**. Next.js App Router will build and deploy cleanly.
+4. **Serverless Function Region (`vercel.json`):**
+   - `vercel.json` pins serverless functions to `"regions": ["bom1"]` (Mumbai, India) so Vercel executes next to Supabase projects hosted in **`ap-south-1` (Mumbai)**, minimizing auth, MFA, and database round-trip latency.
+   - If your Supabase database is hosted in a different AWS region (e.g. `us-east-1` -> `iad1`, `ap-southeast-1` -> `sin1`, `eu-central-1` -> `fra1`), update `"regions"` in `vercel.json` and your Vercel Project **Settings → Functions → Function Region** to match.
+5. Click **Deploy**. Next.js App Router will build and deploy cleanly.

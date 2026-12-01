@@ -5,38 +5,42 @@ import {
   Code2,
   Plus,
   Search,
-  CheckCircle2,
   AlertTriangle,
   Upload,
   Trash2,
   Edit2,
-  Power,
-  X,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import { DSAProblem } from "@/types";
 import { adminFetch } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
+import {
+  AdminBadge,
+  AdminDrawer,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminTableSkeleton,
+} from "@/components/admin/AdminUi";
+import { useAdminToast } from "@/components/admin/AdminToast";
 
 export default function AdminProblemsPage() {
+  const toast = useAdminToast();
   const [problems, setProblems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState<string | undefined>();
   const [retrying, setRetrying] = useState(false);
   const [search, setSearch] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
 
-  // Edit / Create Modal state
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  // Side panel (Add / Edit)
   const [editingProblem, setEditingProblem] = useState<any>(null);
+  const [saving, setSaving] = useState(false);
 
-  // Import Modal state
+  // Import Modal
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importJsonText, setImportJsonText] = useState("");
   const [importError, setImportError] = useState("");
 
-  // Delete confirm state
+  // Delete confirm
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const fetchProblems = async () => {
@@ -64,6 +68,7 @@ export default function AdminProblemsPage() {
   }, []);
 
   const handleToggleActive = async (problem: any) => {
+    const nextState = problem.is_active === false ? true : false;
     try {
       const res = await fetch("/api/admin/problems", {
         method: "POST",
@@ -71,16 +76,16 @@ export default function AdminProblemsPage() {
         body: JSON.stringify({
           action: "toggle_active",
           id: problem.id,
-          is_active: !problem.is_active,
+          is_active: nextState,
         }),
       });
-
-      if (!res.ok) throw new Error("Failed to toggle status");
+      if (!res.ok) throw new Error("Failed to update status");
       setProblems((prev) =>
-        prev.map((p) => (p.id === problem.id ? { ...p, is_active: !p.is_active } : p))
+        prev.map((p) => (p.id === problem.id ? { ...p, is_active: nextState } : p))
       );
+      toast.success(`Problem ${nextState ? "activated" : "disabled"}.`);
     } catch (err: any) {
-      alert("Error: " + err.message);
+      toast.error(err?.message || "Failed to toggle problem status");
     }
   };
 
@@ -92,17 +97,17 @@ export default function AdminProblemsPage() {
       });
       if (!res.ok) throw new Error("Failed to delete problem");
       setDeleteTargetId(null);
-      setNotice(`Problem deleted successfully.`);
+      toast.success("Problem deleted successfully.");
       fetchProblems();
     } catch (err: any) {
-      alert("Error: " + err.message);
+      toast.error(err?.message || "Failed to delete problem");
     }
   };
 
   const handleSaveProblem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProblem) return;
-
+    setSaving(true);
     try {
       const res = await fetch("/api/admin/problems", {
         method: "POST",
@@ -112,14 +117,14 @@ export default function AdminProblemsPage() {
           problem: editingProblem,
         }),
       });
-
       if (!res.ok) throw new Error("Failed to save problem");
-      setIsEditModalOpen(false);
       setEditingProblem(null);
-      setNotice("Problem saved successfully.");
+      toast.success("Problem saved.");
       fetchProblems();
     } catch (err: any) {
-      alert("Error saving: " + err.message);
+      toast.error(err?.message || "Error saving problem");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -128,7 +133,6 @@ export default function AdminProblemsPage() {
     try {
       const parsed = JSON.parse(importJsonText);
       const problemsArray = Array.isArray(parsed) ? parsed : [parsed];
-
       const res = await fetch("/api/admin/problems", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -137,11 +141,10 @@ export default function AdminProblemsPage() {
           problems: problemsArray,
         }),
       });
-
       if (!res.ok) throw new Error("Import failed on server");
       setIsImportModalOpen(false);
       setImportJsonText("");
-      setNotice(`Imported ${problemsArray.length} problem(s) successfully.`);
+      toast.success(`Imported ${problemsArray.length} problem(s).`);
       fetchProblems();
     } catch (err: any) {
       setImportError("Invalid JSON or import error: " + err.message);
@@ -154,84 +157,70 @@ export default function AdminProblemsPage() {
     return (
       p.title?.toLowerCase().includes(lower) ||
       p.category?.toLowerCase().includes(lower) ||
+      p.slug?.toLowerCase().includes(lower) ||
       p.id?.toLowerCase().includes(lower)
     );
   });
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">DSA Problem Bank</h1>
-          <p className="text-sm text-slate-400">
-            Manage coding interview questions, test cases, starter code snippets, and active pool.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsImportModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Import JSON</span>
-          </button>
-          <button
-            onClick={() => {
-              setEditingProblem({
-                id: `problem-${Date.now().toString(36)}`,
-                title: "",
-                slug: "",
-                difficulty: "medium",
-                category: "Arrays",
-                description: "",
-                starter_code: {
-                  python: "def solution():\n    pass",
-                  javascript: "function solution() {\n}",
-                  cpp: "class Solution {\npublic:\n};",
-                  java: "class Solution {\n}",
-                },
-                test_cases: [
-                  { input: "[]", expected_output: "[]", is_sample: true },
-                ],
-                is_active: true,
-              });
-              setIsEditModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Problem</span>
-          </button>
-        </div>
-      </div>
-
-      {notice && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-400 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <button onClick={() => setNotice(null)} className="text-emerald-400 hover:text-white">
-            ✕
-          </button>
-        </div>
-      )}
+      <AdminPageHeader
+        title="DSA Problem Bank"
+        description="Manage coding interview questions, difficulty balance, test cases, and active pool status."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-card border border-border text-foreground hover:bg-muted inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setEditingProblem({
+                  id: `problem-${Date.now().toString(36)}`,
+                  title: "",
+                  slug: "",
+                  difficulty: "medium",
+                  category: "Arrays",
+                  description: "",
+                  starter_code: {
+                    python: "def solution():\n    pass",
+                    javascript: "function solution() {\n}",
+                    cpp: "class Solution {\npublic:\n};",
+                    java: "class Solution {\n}",
+                  },
+                  test_cases: [{ input: "[]", expected_output: "[]", is_sample: true }],
+                  is_active: true,
+                })
+              }
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Problem</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Search */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
+      <div className="p-4 rounded-xl bg-card border border-border shadow-sm">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search problems by title, slug, or category..."
+            placeholder="Search problems by title, slug, or topic..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+            className="w-full min-h-[44px] bg-surface border border-input rounded-xl pl-9 pr-3 py-2 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
       </div>
 
-      {/* Problem Cards Table */}
+      {/* Table or Empty/Error */}
       {error ? (
         <AdminErrorState
           title="Failed to Load Problems"
@@ -240,245 +229,250 @@ export default function AdminProblemsPage() {
           onRetry={fetchProblems}
           isRetrying={retrying}
         />
+      ) : loading ? (
+        <AdminTableSkeleton cols={6} rows={5} />
+      ) : filteredProblems.length === 0 ? (
+        <AdminEmptyState
+          icon={Code2}
+          title="No DSA problems match your filter"
+          description="Try clearing the search query or create a new coding problem."
+        />
       ) : (
-        <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div className="rounded-xl bg-card border border-border shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-xs">
-            <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
-              <tr>
-                <th className="p-4">Title & Slug</th>
-                <th className="p-4">Category</th>
-                <th className="p-4">Difficulty</th>
-                <th className="p-4">Test Cases</th>
-                <th className="p-4">Active</th>
-                <th className="p-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {loading ? (
+              <thead className="bg-surface border-b border-border text-muted-foreground uppercase tracking-wider text-[11px]">
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500">
-                    Loading problem bank...
-                  </td>
+                  <th className="p-4 font-semibold">Problem</th>
+                  <th className="p-4 font-semibold">Topic Tag</th>
+                  <th className="p-4 font-semibold">Difficulty</th>
+                  <th className="p-4 font-semibold">Test Cases</th>
+                  <th className="p-4 font-semibold">Active Pool</th>
+                  <th className="p-4 font-semibold text-right">Actions</th>
                 </tr>
-              ) : filteredProblems.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500">
-                    No problems match your query.
-                  </td>
-                </tr>
-              ) : (
-                filteredProblems.map((prob) => (
-                  <tr key={prob.id} className="hover:bg-slate-800/30 transition-colors">
-                    <td className="p-4">
-                      <div className="font-semibold text-white">{prob.title}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">{prob.slug || prob.id}</div>
-                    </td>
-                    <td className="p-4 text-slate-300">{prob.category}</td>
-                    <td className="p-4">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                          prob.difficulty === "hard"
-                            ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                            : prob.difficulty === "medium"
-                            ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                            : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                        }`}
-                      >
-                        {prob.difficulty}
-                      </span>
-                    </td>
-                    <td className="p-4 text-slate-300">
-                      {Array.isArray(prob.test_cases) ? prob.test_cases.length : 0} test cases
-                    </td>
-                    <td className="p-4">
-                      <button
-                        onClick={() => handleToggleActive(prob)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                          prob.is_active !== false
-                            ? "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30"
-                            : "bg-slate-800 text-slate-500 hover:bg-slate-700"
-                        }`}
-                      >
-                        {prob.is_active !== false ? "Active Pool" : "Disabled"}
-                      </button>
-                    </td>
-                    <td className="p-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => {
-                            setEditingProblem({ ...prob });
-                            setIsEditModalOpen(true);
-                          }}
-                          className="p-1.5 rounded-lg border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                          title="Edit Problem"
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredProblems.map((prob) => {
+                  const isActive = prob.is_active !== false;
+                  return (
+                    <tr key={prob.id} className="hover:bg-surface/80 transition-colors">
+                      <td className="p-4">
+                        <div className="font-semibold text-foreground">{prob.title}</div>
+                        <div className="text-[11px] text-muted-foreground font-mono">
+                          {prob.slug || prob.id}
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <AdminBadge tone="indigo">{prob.category}</AdminBadge>
+                      </td>
+                      <td className="p-4">
+                        <AdminBadge
+                          tone={
+                            prob.difficulty === "hard"
+                              ? "danger"
+                              : prob.difficulty === "medium"
+                              ? "warning"
+                              : "success"
+                          }
                         >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
+                          {prob.difficulty}
+                        </AdminBadge>
+                      </td>
+                      <td className="p-4 text-secondary">
+                        {Array.isArray(prob.test_cases) ? prob.test_cases.length : 0} cases
+                      </td>
+                      <td className="p-4">
                         <button
-                          onClick={() => setDeleteTargetId(prob.id)}
-                          className="p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors"
-                          title="Delete Problem"
+                          type="button"
+                          role="switch"
+                          aria-checked={isActive}
+                          onClick={() => handleToggleActive(prob)}
+                          className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                            isActive
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                              : "bg-muted text-muted-foreground border-border"
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              isActive ? "bg-emerald-500" : "bg-slate-400"
+                            }`}
+                          />
+                          <span>{isActive ? "Active" : "Paused"}</span>
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      )}
-
-      {/* Edit / Create Problem Modal */}
-      {isEditModalOpen && editingProblem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-2xl w-full p-6 shadow-2xl space-y-4 my-8">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">
-                {editingProblem.title ? `Edit Problem: ${editingProblem.title}` : "Create New DSA Problem"}
-              </h3>
-              <button
-                onClick={() => setIsEditModalOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveProblem} className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Problem Title</label>
-                  <input
-                    type="text"
-                    required
-                    value={editingProblem.title}
-                    onChange={(e) =>
-                      setEditingProblem((prev: any) => ({
-                        ...prev,
-                        title: e.target.value,
-                        slug: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-                      }))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Slug (Unique ID)</label>
-                  <input
-                    type="text"
-                    required
-                    value={editingProblem.slug}
-                    onChange={(e) =>
-                      setEditingProblem((prev: any) => ({ ...prev, slug: e.target.value }))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Difficulty</label>
-                  <select
-                    value={editingProblem.difficulty}
-                    onChange={(e) =>
-                      setEditingProblem((prev: any) => ({ ...prev, difficulty: e.target.value }))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"
-                  >
-                    <option value="easy">Easy</option>
-                    <option value="medium">Medium</option>
-                    <option value="hard">Hard</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Category / Topic</label>
-                  <input
-                    type="text"
-                    required
-                    value={editingProblem.category}
-                    onChange={(e) =>
-                      setEditingProblem((prev: any) => ({ ...prev, category: e.target.value }))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-medium mb-1">Problem Description</label>
-                <textarea
-                  rows={4}
-                  required
-                  value={editingProblem.description}
-                  onChange={(e) =>
-                    setEditingProblem((prev: any) => ({ ...prev, description: e.target.value }))
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white placeholder-slate-500"
-                ></textarea>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-slate-300 bg-slate-800 hover:bg-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"
-                >
-                  Save Problem
-                </button>
-              </div>
-            </form>
+                      </td>
+                      <td className="p-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingProblem({ ...prob })}
+                            className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg border border-border bg-surface hover:bg-muted text-foreground flex items-center justify-center transition-colors"
+                            title="Edit Problem"
+                            aria-label={`Edit ${prob.title}`}
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetId(prob.id)}
+                            className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg border border-border bg-surface hover:bg-rose-50 dark:hover:bg-rose-950/40 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center transition-colors"
+                            title="Delete Problem"
+                            aria-label={`Delete ${prob.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
+      {/* Add / Edit Side Panel Drawer */}
+      <AdminDrawer
+        isOpen={Boolean(editingProblem)}
+        onClose={() => setEditingProblem(null)}
+        title={editingProblem?.title ? `Edit: ${editingProblem.title}` : "Add DSA Problem"}
+        subtitle={editingProblem?.slug || "Configure problem metadata and statement"}
+      >
+        {editingProblem && (
+          <form onSubmit={handleSaveProblem} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-secondary font-medium mb-1">Problem Title</label>
+                <input
+                  type="text"
+                  required
+                  value={editingProblem.title}
+                  onChange={(e) =>
+                    setEditingProblem((prev: any) => ({
+                      ...prev,
+                      title: e.target.value,
+                      slug: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                    }))
+                  }
+                  className="w-full bg-surface border border-input rounded-xl p-2.5 text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-secondary font-medium mb-1">Slug</label>
+                <input
+                  type="text"
+                  required
+                  value={editingProblem.slug}
+                  onChange={(e) =>
+                    setEditingProblem((prev: any) => ({ ...prev, slug: e.target.value }))
+                  }
+                  className="w-full bg-surface border border-input rounded-xl p-2.5 text-foreground font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-secondary font-medium mb-1">Difficulty</label>
+                <select
+                  value={editingProblem.difficulty}
+                  onChange={(e) =>
+                    setEditingProblem((prev: any) => ({ ...prev, difficulty: e.target.value }))
+                  }
+                  className="w-full bg-surface border border-input rounded-xl p-2.5 text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-secondary font-medium mb-1">Topic Tag</label>
+                <input
+                  type="text"
+                  required
+                  value={editingProblem.category}
+                  onChange={(e) =>
+                    setEditingProblem((prev: any) => ({ ...prev, category: e.target.value }))
+                  }
+                  className="w-full bg-surface border border-input rounded-xl p-2.5 text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-secondary font-medium mb-1">Problem Description</label>
+              <textarea
+                rows={6}
+                required
+                value={editingProblem.description}
+                onChange={(e) =>
+                  setEditingProblem((prev: any) => ({ ...prev, description: e.target.value }))
+                }
+                className="w-full bg-surface border border-input rounded-xl p-2.5 text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border">
+              <button
+                type="button"
+                onClick={() => setEditingProblem(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-muted hover:bg-border text-foreground font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50"
+              >
+                {saving ? "Saving..." : "Save Problem"}
+              </button>
+            </div>
+          </form>
+        )}
+      </AdminDrawer>
+
       {/* Batch Import Modal */}
       {isImportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-xl w-full p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-semibold text-white">Batch Import DSA Problems (JSON)</h3>
-            <p className="text-xs text-slate-400">
-              Paste a JSON array of DSAProblem objects with `title`, `slug`, `difficulty`, `category`, `description`, `starter_code`, and `test_cases`.
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-card border border-border rounded-xl max-w-xl w-full p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-semibold text-foreground">
+              Batch Import DSA Problems (JSON)
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Paste a JSON array with title, slug, difficulty, category, description, starter_code, and test_cases.
             </p>
-
             <textarea
               rows={8}
-              placeholder="[ { title: 'Two Sum', ... } ]"
+              placeholder='[ { "title": "Two Sum", ... } ]'
               value={importJsonText}
               onChange={(e) => setImportJsonText(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-white font-mono focus:outline-none focus:border-rose-500"
-            ></textarea>
-
+              className="w-full bg-surface border border-input rounded-xl p-3 text-xs text-foreground font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
             {importError && (
-              <div className="text-xs text-rose-400 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              <div className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{importError}</span>
               </div>
             )}
-
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setIsImportModalOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700"
+                className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold bg-muted hover:bg-border text-foreground"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleBatchImport}
-                className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700"
+                className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700"
               >
                 Run Import
               </button>
@@ -487,11 +481,10 @@ export default function AdminProblemsPage() {
         </div>
       )}
 
-      {/* Delete Confirmation */}
       <ConfirmDialog
-        isOpen={!!deleteTargetId}
+        isOpen={Boolean(deleteTargetId)}
         title="Delete DSA Problem"
-        message="Are you sure you want to permanently delete this problem from the database? Candidates will no longer receive it in interviews."
+        message="Are you sure you want to permanently remove this problem from the interview pool?"
         confirmText="Delete Problem"
         isDestructive={true}
         onConfirm={handleDeleteProblem}
@@ -500,4 +493,3 @@ export default function AdminProblemsPage() {
     </div>
   );
 }
-

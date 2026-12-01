@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, HelpCircle } from "lucide-react";
-import { trackEvent } from "@/lib/analytics";
+import { ChevronDown } from "lucide-react";
 
 interface FaqItem {
   id: string;
@@ -13,39 +12,39 @@ interface FaqItem {
 const FAQS: FaqItem[] = [
   {
     id: "faq-free",
-    question: "Is it really free?",
+    question: "Is the first mock interview really free?",
     answer:
-      "Yes, completely! Every new engineering student gets 1 free full-length mock interview credit right upon signup. You get full access to the AI interviewer, live code editor, proctoring simulation, and the complete 100-point performance feedback report. No credit card, debit card, or UPI details are ever asked.",
+      "Yes. Every new account receives 1 free interview credit on signup with access to the AI interviewer, live code runner, and full feedback report. No credit card or UPI details are required.",
   },
   {
     id: "faq-camera",
     question: "Do I need a camera?",
     answer:
-      "No, a camera is never mandatory! You can choose between two modes before starting: 1) Practice Mode: 100% camera-free and relaxed, with no fullscreen locks — perfect for quick practice in your hostel room or on mobile. 2) Proctored Mode: Simulates strict campus test conditions (like TCS iON or Mercer Mettl). Even in Proctored Mode, face and presence detection is processed purely on-device inside your browser. Your camera video is NEVER recorded, uploaded, or stored on our servers.",
+      "No. Practice mode needs no camera at all. The camera is optional and only used in Proctored mode to simulate campus test rules, where video is processed locally on your device and is never uploaded or stored.",
   },
   {
     id: "faq-resume",
     question: "Is my resume safe?",
     answer:
-      "100% safe and private. When you upload your resume (PDF), our parser strictly extracts your listed projects, technical skills, and internships in memory so the AI interviewer can ask relevant cross-questions — exactly like a real hiring manager would. Your resume data is encrypted, never shared or sold to third-party recruiters, and you can delete your uploaded resumes and interview logs anytime with one click.",
+      "Yes. Uploaded PDF resumes are parsed only to generate relevant project cross-questions and ATS feedback for your session. Your resume is never shared with external recruiters, and you control your interview history.",
   },
   {
     id: "faq-rounds",
-    question: "Which companies and rounds are covered?",
+    question: "Which rounds and topics are covered?",
     answer:
-      "MockMate covers tailored interview styles across both Service and Product company hiring patterns: Service Giants (TCS NQT/Digital, Infosys DSE/SP, Wipro Turbo, Cognizant GenC), Tier-1 Product Companies (Amazon, Microsoft, Swiggy), and High-growth Tech Startups (CRED, Zepto, Razorpay). We support DSA Coding rounds (with in-browser compilation), CS Fundamentals (OS, DBMS, Networks, OOPs), System Design (HLD/LLD), and HR / Behavioral rounds (STAR framework).",
+      "You can practice DSA and coding with a live code runner, CS fundamentals (OS, DBMS, CN), System design basics, HR and behavioural (STAR) rounds, resume-based questioning, and job-description resume tailoring.",
   },
   {
     id: "faq-mobile",
     question: "Does it work on mobile?",
     answer:
-      "Yes! MockMate is designed mobile-first. You can comfortably take conversational CS fundamentals and HR rounds directly from your smartphone browser (Chrome, Safari, Brave). You can type or use voice dictation to answer questions, and view your interactive scorecards anywhere. For hands-on coding rounds, a laptop is recommended for typing code, but you can still practice problem analysis and logic on phone.",
+      "Yes. The app is designed mobile-first so you can run conversational CS fundamentals and HR interviews, use optional voice input, and review your scorecards on a smartphone browser.",
   },
   {
     id: "faq-hinglish",
     question: "Can I practice in Hinglish?",
     answer:
-      "Haan bilkul! Indian campus placement drives mein interviewer technical concepts test karte hain, na ki Shakespearean English. MockMate's AI interviewer is trained to understand everyday technical Hinglish (e.g., 'Maine pehle brute force socha, fir hashmap se O(n) optimize kiya'). You can speak or type in English or Hinglish without any penalty — our evaluation focuses on your problem-solving logic, communication clarity, and core concepts.",
+      "Yes! You can answer in English or natural technical Hinglish. Evaluation focuses on your problem-solving logic, clarity, and core CS concepts rather than accent.",
   },
 ];
 
@@ -53,11 +52,7 @@ export function FaqAccordion() {
   const [openId, setOpenId] = useState<string | null>("faq-free");
 
   const toggleFaq = (id: string) => {
-    const nextState = openId === id ? null : id;
-    setOpenId(nextState);
-    if (nextState) {
-      trackEvent("faq_opened", { faq_id: id });
-    }
+    setOpenId((prev) => (prev === id ? null : id));
   };
 
   return (
@@ -67,23 +62,23 @@ export function FaqAccordion() {
         return (
           <div
             key={faq.id}
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 overflow-hidden transition-colors"
+            className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm transition-colors"
           >
             <button
               type="button"
               onClick={() => toggleFaq(faq.id)}
               aria-expanded={isOpen}
-              className="w-full flex items-center justify-between p-4 sm:p-5 text-left text-sm sm:text-base font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 gap-4"
+              className="w-full min-h-[52px] flex items-center justify-between p-4 sm:p-5 text-left text-sm sm:text-base font-bold text-foreground hover:text-accent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-primary gap-4"
             >
               <span>{faq.question}</span>
               <ChevronDown
-                className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-200 ${
-                  isOpen ? "rotate-180 text-indigo-600 dark:text-indigo-400" : ""
+                className={`w-4 h-4 shrink-0 text-muted-foreground transition-transform duration-200 ${
+                  isOpen ? "rotate-180 text-accent-text" : ""
                 }`}
               />
             </button>
             {isOpen && (
-              <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-0 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed border-t border-slate-100 dark:border-slate-800/60 mt-1 pt-3">
+              <div className="px-4 pb-4 sm:px-5 sm:pb-5 text-sm text-secondary leading-relaxed border-t border-border pt-3">
                 {faq.answer}
               </div>
             )}

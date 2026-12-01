@@ -15,7 +15,7 @@ import {
   AlertCircle,
   ShieldCheck,
 } from "lucide-react";
-import { evaluatePasswordStrength } from "@/lib/auth-guards";
+import { evaluatePasswordStrength, resolveAllowedAuthOrigin } from "@/lib/auth-guards";
 import { createClient } from "@/lib/supabase/client";
 import { trackFunnel } from "@/lib/analytics";
 import { Spinner, ButtonLoading } from "@/components/loading";
@@ -138,10 +138,10 @@ function RegisterContent() {
       setGoogleLoading(true);
       setError(null);
       const supabase = createClient();
-      const origin =
-        typeof window !== "undefined" && window.location.origin
-          ? window.location.origin
-          : (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
+      const origin = resolveAllowedAuthOrigin(
+        typeof window !== "undefined" ? window.location.origin : undefined,
+        process.env.NEXT_PUBLIC_APP_URL
+      );
 
       const { error: supaErr } = await supabase.auth.signInWithOAuth({
         provider: "google",

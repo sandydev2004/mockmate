@@ -1,20 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import {
   Video,
   Search,
   Filter,
-  ShieldAlert,
-  CheckCircle2,
-  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
 } from "lucide-react";
 import { adminFetch } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
+import {
+  AdminBadge,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminTableSkeleton,
+} from "@/components/admin/AdminUi";
+import { InterviewDetailDrawer } from "@/components/admin/InterviewDetailDrawer";
 
 interface InterviewRow {
   id: string;
@@ -48,7 +51,8 @@ export default function AdminInterviewsPage() {
   const [requestId, setRequestId] = useState<string | undefined>();
   const [retrying, setRetrying] = useState(false);
 
-  // Filters
+  const [selectedInterviewId, setSelectedInterviewId] = useState<string | null>(null);
+
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [roundFilter, setRoundFilter] = useState("all");
@@ -74,9 +78,12 @@ export default function AdminInterviewsPage() {
       if (reviewedFilter !== "all") params.set("admin_reviewed", reviewedFilter);
       if (adminTestFilter !== "all") params.set("is_admin_test", adminTestFilter);
 
-      const result = await adminFetch<{ interviews: InterviewRow[]; total: number; totalPages: number }>(
-        `/api/admin/interviews?${params.toString()}`
-      );
+      const result = await adminFetch<{
+        interviews: InterviewRow[];
+        total: number;
+        totalPages: number;
+      }>(`/api/admin/interviews?${params.toString()}`);
+
       if (result.error) {
         setError(result.error);
         setRequestId(result.requestId);
@@ -105,144 +112,122 @@ export default function AdminInterviewsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Interview Records</h1>
-          <p className="text-sm text-slate-400">
-            Audit proctored sessions, AI questions, candidate responses, strikes, and risk ratings.
-          </p>
-        </div>
-        <div className="text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg">
-          Total Sessions: <span className="font-semibold text-white">{total}</span>
-        </div>
-      </div>
+      <AdminPageHeader
+        title="Interview Sessions"
+        description="Inspect candidate interviews, integrity signals, risk levels, and administrative review verdicts."
+        actions={<AdminBadge tone="neutral">Total Sessions: {total}</AdminBadge>}
+      />
 
       {/* Filter Toolbar */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <form onSubmit={handleSearchSubmit} className="flex gap-2">
+      <div className="p-4 rounded-xl bg-card border border-border shadow-sm space-y-3">
+        <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Search by candidate email or interview ID..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+              className="w-full min-h-[44px] bg-surface border border-input rounded-xl pl-9 pr-3 py-2 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
           >
             Search
           </button>
         </form>
 
-        <div className="flex flex-wrap gap-3 items-center text-xs text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5" />
-            <span>Round:</span>
+        <div className="flex flex-wrap gap-2.5 items-center text-xs text-muted-foreground">
+          <Filter className="w-3.5 h-3.5" />
+          {[
+            {
+              label: "Round",
+              value: roundFilter,
+              setter: setRoundFilter,
+              options: [
+                ["all", "All Rounds"],
+                ["dsa", "DSA"],
+                ["hr", "HR"],
+                ["cs_fundamentals", "CS Fundamentals"],
+                ["system_design", "System Design"],
+              ],
+            },
+            {
+              label: "Status",
+              value: statusFilter,
+              setter: setStatusFilter,
+              options: [
+                ["all", "All Statuses"],
+                ["completed", "Completed"],
+                ["in_progress", "In Progress"],
+                ["abandoned", "Abandoned"],
+              ],
+            },
+            {
+              label: "Risk",
+              value: riskFilter,
+              setter: setRiskFilter,
+              options: [
+                ["all", "All Risk Levels"],
+                ["high", "High Risk"],
+                ["medium", "Medium Risk"],
+                ["low", "Low Risk"],
+              ],
+            },
+            {
+              label: "Auto-Submit",
+              value: autoSubmitFilter,
+              setter: setAutoSubmitFilter,
+              options: [
+                ["all", "All Auto-Submit"],
+                ["true", "Auto-Submitted"],
+                ["false", "Normal Finish"],
+              ],
+            },
+            {
+              label: "Review",
+              value: reviewedFilter,
+              setter: setReviewedFilter,
+              options: [
+                ["all", "All Reviews"],
+                ["true", "Reviewed"],
+                ["false", "Pending Review"],
+              ],
+            },
+            {
+              label: "Type",
+              value: adminTestFilter,
+              setter: setAdminTestFilter,
+              options: [
+                ["all", "All Sessions"],
+                ["false", "Candidate Only"],
+                ["true", "Admin Test Only"],
+              ],
+            },
+          ].map((f) => (
             <select
-              value={roundFilter}
+              key={f.label}
+              aria-label={f.label}
+              value={f.value}
               onChange={(e) => {
-                setRoundFilter(e.target.value);
+                f.setter(e.target.value);
                 setPage(1);
               }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+              className="min-h-[40px] bg-surface border border-input rounded-xl px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
-              <option value="all">All Rounds</option>
-              <option value="dsa">DSA</option>
-              <option value="hr">HR / Behavioral</option>
-              <option value="cs_fundamentals">CS Fundamentals</option>
-              <option value="system_design">System Design</option>
+              {f.options.map(([val, text]) => (
+                <option key={val} value={val}>
+                  {text}
+                </option>
+              ))}
             </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span>Status:</span>
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-            >
-              <option value="all">All</option>
-              <option value="completed">Completed</option>
-              <option value="active">Active</option>
-              <option value="abandoned">Abandoned</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span>Risk Level:</span>
-            <select
-              value={riskFilter}
-              onChange={(e) => {
-                setRiskFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-            >
-              <option value="all">All Levels</option>
-              <option value="high">High Risk</option>
-              <option value="medium">Medium Risk</option>
-              <option value="low">Low Risk</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span>Auto-Submitted:</span>
-            <select
-              value={autoSubmitFilter}
-              onChange={(e) => {
-                setAutoSubmitFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-            >
-              <option value="all">All</option>
-              <option value="true">Yes</option>
-              <option value="false">No</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span>Admin Review:</span>
-            <select
-              value={reviewedFilter}
-              onChange={(e) => {
-                setReviewedFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-            >
-              <option value="all">All</option>
-              <option value="true">Reviewed</option>
-              <option value="false">Pending</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span>Admin Tests:</span>
-            <select
-              value={adminTestFilter}
-              onChange={(e) => {
-                setAdminTestFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-            >
-              <option value="all">All Sessions</option>
-              <option value="false">Candidate Interviews</option>
-              <option value="true">Admin Test Sessions</option>
-            </select>
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* Table or Error */}
+      {/* Table or Empty/Error */}
       {error ? (
         <AdminErrorState
           title="Failed to Load Interviews"
@@ -251,132 +236,144 @@ export default function AdminInterviewsPage() {
           onRetry={fetchInterviews}
           isRetrying={retrying}
         />
+      ) : loading ? (
+        <AdminTableSkeleton cols={7} rows={6} />
+      ) : interviews.length === 0 ? (
+        <AdminEmptyState
+          icon={Video}
+          title="No interview sessions found"
+          description="Try broadening your status, round, or risk-level filters."
+        />
       ) : (
-        <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div className="rounded-xl bg-card border border-border shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[700px] text-left text-xs">
-            <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
-              <tr>
-                <th className="p-4">Candidate</th>
-                <th className="p-4">Round</th>
-                <th className="p-4">Difficulty</th>
-                <th className="p-4">Score</th>
-                <th className="p-4">Integrity Risk</th>
-                <th className="p-4">Status / Trigger</th>
-                <th className="p-4">Review</th>
-                <th className="p-4 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {loading ? (
+              <thead className="bg-surface border-b border-border text-muted-foreground uppercase tracking-wider text-[11px]">
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500">
-                    Loading interviews...
-                  </td>
+                  <th className="p-4 font-semibold">Candidate</th>
+                  <th className="p-4 font-semibold">Round &amp; Role</th>
+                  <th className="p-4 font-semibold">Status &amp; Score</th>
+                  <th className="p-4 font-semibold">Risk Rating</th>
+                  <th className="p-4 font-semibold">Integrity Signals</th>
+                  <th className="p-4 font-semibold">Started</th>
+                  <th className="p-4 font-semibold text-right">Inspect</th>
                 </tr>
-              ) : interviews.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500">
-                    No interviews match the selected filters.
-                  </td>
-                </tr>
-              ) : (
-                interviews.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-800/30 transition-colors">
-                    <td className="p-4">
-                      <div className="font-medium text-white">{inv.user_name || "Anonymous Candidate"}</div>
-                      <div className="text-slate-400 text-[11px]">{inv.user_email}</div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-white uppercase">{inv.round}</span>
-                        {inv.is_admin_test && (
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40">
-                            Admin Test
-                          </span>
-                        )}
-                      </div>
-                      <span className="block text-[11px] text-slate-400">{inv.role}</span>
-                    </td>
-                    <td className="p-4 capitalize text-slate-300">{inv.difficulty}</td>
-                    <td className="p-4 font-semibold text-indigo-400">
-                      {inv.overall_score !== null ? `${inv.overall_score}/100` : "—"}
-                    </td>
-                    <td className="p-4">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                          inv.risk_level === "High"
-                            ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                            : inv.risk_level === "Medium"
-                            ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                            : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                        }`}
-                      >
-                        <ShieldAlert className="w-3 h-3" />
-                        <span>{inv.risk_level} ({inv.risk_score})</span>
-                      </span>
-                    </td>
-                    <td className="p-4">
-                      <div className="capitalize text-slate-300 font-medium">{inv.status}</div>
-                      {inv.auto_submit_reason && (
-                        <div className="text-[10px] text-amber-400 truncate max-w-[150px]" title={inv.auto_submit_reason}>
-                          {inv.auto_submit_reason}
-                        </div>
-                      )}
-                    </td>
-                    <td className="p-4">
-                      {inv.admin_reviewed ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span className="capitalize">{inv.admin_review_verdict || "Reviewed"}</span>
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-slate-500">Pending</span>
-                      )}
-                    </td>
-                    <td className="p-4 text-right">
-                      <Link
-                        href={`/admin/interviews/${inv.id}`}
-                        className="p-1.5 rounded-lg border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 inline-block transition-colors"
-                        title="View Full Report & Review"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {interviews.map((inv) => {
+                  const riskTone =
+                    inv.risk_level === "High"
+                      ? "danger"
+                      : inv.risk_level === "Medium"
+                      ? "warning"
+                      : "success";
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-            <div>
-              Page {page} of {totalPages}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage(page - 1)}
-                className="p-1.5 rounded-lg border border-slate-800 disabled:opacity-40 hover:bg-slate-800 text-white"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage(page + 1)}
-                className="p-1.5 rounded-lg border border-slate-800 disabled:opacity-40 hover:bg-slate-800 text-white"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+                  return (
+                    <tr
+                      key={inv.id}
+                      onClick={() => setSelectedInterviewId(inv.id)}
+                      className="hover:bg-surface/80 transition-colors cursor-pointer"
+                    >
+                      <td className="p-4">
+                        <div className="font-semibold text-foreground">
+                          {inv.user_name || "Candidate"}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">{inv.user_email}</div>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex items-center gap-1.5">
+                          <AdminBadge tone="indigo">{inv.round}</AdminBadge>
+                          <span className="font-medium text-foreground">{inv.role}</span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground mt-1 capitalize">
+                          {inv.difficulty} · {inv.mode}
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex items-center gap-2">
+                          <AdminBadge tone={inv.status === "completed" ? "success" : "neutral"}>
+                            {inv.status}
+                          </AdminBadge>
+                          {inv.status === "completed" && inv.overall_score !== null && (
+                            <span className="font-bold text-foreground">
+                              {inv.overall_score}/100
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <AdminBadge tone={riskTone}>
+                          {inv.risk_level} ({inv.risk_score})
+                        </AdminBadge>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex flex-wrap gap-1.5">
+                          <AdminBadge tone={inv.strikes > 0 ? "warning" : "neutral"}>
+                            {inv.strikes} strikes
+                          </AdminBadge>
+                          {inv.auto_submit_reason && (
+                            <AdminBadge tone="danger">Auto-submit</AdminBadge>
+                          )}
+                          {inv.admin_reviewed && (
+                            <AdminBadge tone="indigo">
+                              {inv.admin_review_verdict || "Reviewed"}
+                            </AdminBadge>
+                          )}
+                        </div>
+                      </td>
+                      <td className="p-4 text-muted-foreground whitespace-nowrap">
+                        {new Date(inv.started_at).toLocaleDateString()}
+                      </td>
+                      <td className="p-4 text-right" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInterviewId(inv.id)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-border bg-surface hover:bg-muted text-foreground text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <span>Inspect</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </div>
+
+          {totalPages > 1 && (
+            <div className="p-4 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage(page - 1)}
+                  className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg border border-border disabled:opacity-40 hover:bg-muted text-foreground flex items-center justify-center"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage(page + 1)}
+                  className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg border border-border disabled:opacity-40 hover:bg-muted text-foreground flex items-center justify-center"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
+
+      <InterviewDetailDrawer
+        interviewId={selectedInterviewId}
+        onClose={() => setSelectedInterviewId(null)}
+        onReviewed={() => fetchInterviews()}
+      />
     </div>
   );
 }
-
