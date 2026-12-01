@@ -73,6 +73,7 @@ export const GET = withAdminApi(async (adminUser, req: NextRequest) => {
     "RAZORPAY_KEY_SECRET",
     "RAZORPAY_WEBHOOK_SECRET",
     "GEMINI_API_KEY",
+    "ADMIN_RECOVERY_KEY",
   ];
 
   const envResults = envKeys.map((name) => ({

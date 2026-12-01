@@ -3,6 +3,10 @@ import { clearFailures, recordFailure, withAdminApi } from "@/lib/admin-auth";
 import { createStepUpToken } from "@/lib/step-up";
 import { createClient } from "@/lib/supabase/server";
 import { logAdminAction } from "@/lib/audit";
+import {
+  formatMfaErrorMessage,
+  sortTotpFactorsNewestFirst,
+} from "@/lib/admin-mfa";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -53,13 +57,15 @@ export const POST = withAdminApi(
 
       if (factorsErr) {
         return NextResponse.json(
-          { error: factorsErr.message || "Unable to inspect authenticator factors." },
+          { error: formatMfaErrorMessage(factorsErr, { phase: "init" }) },
           { status: 500 }
         );
       }
 
-      const verifiedFactor = factorsData?.totp?.find((f) => f.status === "verified");
-      if (!verifiedFactor) {
+      const verifiedFactors = sortTotpFactorsNewestFirst(
+        (factorsData?.totp || []).filter((f: any) => f.status === "verified")
+      );
+      if (verifiedFactors.length === 0) {
         return NextResponse.json(
           {
             error: "No verified Google Authenticator (TOTP) factor found. Please enroll at /admin/mfa.",
@@ -69,12 +75,33 @@ export const POST = withAdminApi(
         );
       }
 
-      const { error: verifyErr } = await supabase.auth.mfa.challengeAndVerify({
-        factorId: verifiedFactor.id,
-        code,
-      });
+      // Challenge and verify explicitly against the active verified factor(s)
+      let verified = false;
+      let lastError: any = null;
 
-      if (verifyErr) {
+      for (const factor of verifiedFactors) {
+        const { data: challengeData, error: challengeErr } = await supabase.auth.mfa.challenge({
+          factorId: factor.id,
+        });
+        if (challengeErr || !challengeData?.id) {
+          lastError = challengeErr || new Error("Failed to initiate MFA challenge");
+          continue;
+        }
+
+        const { error: verifyErr } = await supabase.auth.mfa.verify({
+          factorId: factor.id,
+          challengeId: challengeData.id,
+          code,
+        });
+
+        if (!verifyErr) {
+          verified = true;
+          break;
+        }
+        lastError = verifyErr;
+      }
+
+      if (!verified) {
         recordFailure(ip);
         await logAdminAction({
           adminId: adminUser.id,
@@ -82,11 +109,16 @@ export const POST = withAdminApi(
           action: "admin.step_up.failed",
           targetType: "admin_session",
           targetId: adminUser.id,
-          details: { reason: "invalid_totp_code" },
+          details: { reason: "totp_verification_failed" },
           req,
         });
         return NextResponse.json(
-          { error: verifyErr.message || "Invalid 6-digit authenticator code. Please try again." },
+          {
+            error: formatMfaErrorMessage(lastError, {
+              hasExistingFactor: true,
+              phase: "verify",
+            }),
+          },
           { status: 401 }
         );
       }

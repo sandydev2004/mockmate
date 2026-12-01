@@ -480,6 +480,12 @@ WHERE lower(email) = lower('your-admin-email@example.com');
 ```
 *(After running the SQL, visit `/admin` — you will be prompted once to scan the QR code in Google Authenticator.)*
 
+#### Self-Service Identity-Verified MFA Recovery (On `/admin/mfa`)
+If an administrator changes phones or encounters stale/mismatched factors while signed in:
+1. Click **"Lost access or codes failing? Reset & re-enroll authenticator"** at the bottom of `/admin/mfa`.
+2. Re-verify identity using your MockMate **account password** (or your server-configured `ADMIN_RECOVERY_KEY` for Google OAuth admins), type `RESET MFA`, and tick the explicit confirmation box.
+3. MockMate removes the old factor server-side via Supabase Admin API (`service_role`), revokes active trusted devices and admin sessions (never auto-granting AAL2), and immediately generates a fresh QR code + manual setup key that must be verified with a new 6-digit code.
+
 #### Reset a Locked-Out Admin (Lost Authenticator / Broken MFA Factor)
 If an administrator loses access to Google Authenticator:
 1. Open your **Supabase Project Dashboard**.

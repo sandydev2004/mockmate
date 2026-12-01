@@ -4,6 +4,13 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getSafeAdminRedirectPath } from "@/lib/auth-guards";
 import {
+  SafeMfaFactorSummary,
+  formatMfaErrorMessage,
+  isMfaDisabledError,
+  sortTotpFactorsNewestFirst,
+  verifyEnrollmentConsistency,
+} from "@/lib/admin-mfa";
+import {
   ShieldCheck,
   Sparkles,
   Copy,
@@ -11,6 +18,8 @@ import {
   AlertCircle,
   RefreshCw,
   ShieldAlert,
+  KeyRound,
+  LifeBuoy,
 } from "lucide-react";
 import Link from "next/link";
 import { Spinner, ButtonLoading } from "@/components/loading";
@@ -22,10 +31,12 @@ interface AdminMfaEnrollmentProps {
   redirectPath?: string;
   forceSetup?: boolean;
   initialExistingFactorId?: string | null;
+  initialVerifiedFactors?: SafeMfaFactorSummary[];
   initialMfaDisabled?: boolean;
   initialServerError?: string | null;
   sessionExpiredReason?: string | null;
   trustedDeviceDays?: number;
+  hasRecoveryKeyConfigured?: boolean;
 }
 
 const MFA_TIMEOUT_MS = 10000;
@@ -37,32 +48,31 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   ]);
 }
 
-function isTotpDisabledError(err: any): boolean {
-  const msg = (err?.message || "").toLowerCase();
-  return (
-    msg.includes("not allowed") ||
-    msg.includes("disabled") ||
-    msg.includes("not enabled") ||
-    err?.code === "mfa_factor_type_not_allowed"
-  );
-}
-
 export function AdminMfaEnrollment({
   userEmail,
   userRole,
   redirectPath = "/admin",
   forceSetup = false,
   initialExistingFactorId = null,
+  initialVerifiedFactors = [],
   initialMfaDisabled = false,
   initialServerError = null,
   sessionExpiredReason = null,
   trustedDeviceDays = 14,
+  hasRecoveryKeyConfigured = false,
 }: AdminMfaEnrollmentProps) {
   const safeRedirectPath = getSafeAdminRedirectPath(redirectPath, "/admin");
   const hasServerVerifiedFactor = Boolean(initialExistingFactorId && !forceSetup);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Strict serialization refs prevent StrictMode double-mount race conditions
+  const initInFlightRef = useRef(false);
+  const initSeqRef = useRef(0);
+
   const [loading, setLoading] = useState(!hasServerVerifiedFactor && !initialMfaDisabled);
+  const [verifiedFactors, setVerifiedFactors] = useState<SafeMfaFactorSummary[]>(
+    sortTotpFactorsNewestFirst(initialVerifiedFactors)
+  );
   const [factorId, setFactorId] = useState<string | null>(initialExistingFactorId);
   const [qrCodeSvg, setQrCodeSvg] = useState<string | null>(null);
   const [secretKey, setSecretKey] = useState<string | null>(null);
@@ -74,6 +84,18 @@ export function AdminMfaEnrollment({
   const [copied, setCopied] = useState(false);
   const [isExistingFactor, setIsExistingFactor] = useState(hasServerVerifiedFactor);
   const [totpDisabledInSupabase, setTotpDisabledInSupabase] = useState(initialMfaDisabled);
+
+  // Recovery panel state (strictly gated by identity verification + explicit confirmation)
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recoveryMethod, setRecoveryMethod] = useState<"password" | "recovery_key">(
+    hasRecoveryKeyConfigured ? "password" : "password"
+  );
+  const [recoveryCredential, setRecoveryCredential] = useState("");
+  const [recoveryConfirmText, setRecoveryConfirmText] = useState("");
+  const [recoveryAckChecked, setRecoveryAckChecked] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoverySuccessNote, setRecoverySuccessNote] = useState<string | null>(null);
 
   const getExpiredNoticeText = (reason: string): string => {
     switch (reason) {
@@ -90,107 +112,186 @@ export function AdminMfaEnrollment({
     }
   };
 
-  const initMfa = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setTotpDisabledInSupabase(false);
+  const initMfa = useCallback(
+    async (opts: { bypassLock?: boolean; afterRecovery?: boolean } = {}) => {
+      if (initInFlightRef.current && !opts.bypassLock) {
+        return;
+      }
+      initInFlightRef.current = true;
+      const mySeq = ++initSeqRef.current;
 
-    try {
-      const supabase = createClient();
+      setLoading(true);
+      setError(null);
+      setTotpDisabledInSupabase(false);
 
-      if (!forceSetup && !sessionExpiredReason) {
-        const { data: aalData, error: aalErr } = await withTimeout(
-          supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
-          MFA_TIMEOUT_MS,
-          "2-step verification status check timed out. Please retry."
-        );
+      try {
+        const supabase = createClient();
 
-        if (aalErr) {
-          console.warn("[MFA_AAL_WARN]", aalErr.message);
-          if (isTotpDisabledError(aalErr)) {
-            setTotpDisabledInSupabase(true);
+        // 1. Check current AAL status unless recovering / expired / forced setup
+        let currentAal: string | null = null;
+        if (!sessionExpiredReason && !opts.afterRecovery) {
+          const { data: aalData, error: aalErr } = await withTimeout(
+            supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+            MFA_TIMEOUT_MS,
+            "2-step verification status check timed out. Please retry."
+          );
+          if (mySeq !== initSeqRef.current) return;
+
+          if (aalErr) {
+            if (isMfaDisabledError(aalErr)) {
+              setTotpDisabledInSupabase(true);
+              return;
+            }
+          } else {
+            currentAal = aalData?.currentLevel || null;
+          }
+
+          if (currentAal === "aal2" && !forceSetup) {
+            setSuccess(true);
+            window.location.assign(safeRedirectPath);
             return;
           }
         }
 
-        if (aalData?.currentLevel === "aal2") {
-          setSuccess(true);
-          window.location.assign(safeRedirectPath);
-          return;
+        // 2. Inspect existing MFA factors (without trusting stale ordering)
+        const { data: factorsData, error: factorsErr } = await withTimeout(
+          supabase.auth.mfa.listFactors(),
+          MFA_TIMEOUT_MS,
+          "Timed out checking enrolled authenticator factors. Please retry."
+        );
+        if (mySeq !== initSeqRef.current) return;
+
+        if (factorsErr) {
+          if (isMfaDisabledError(factorsErr)) {
+            setTotpDisabledInSupabase(true);
+            return;
+          }
+          throw new Error(formatMfaErrorMessage(factorsErr, { phase: "init" }));
         }
-      }
 
-      const { data: factorsData, error: factorsErr } = await withTimeout(
-        supabase.auth.mfa.listFactors(),
-        MFA_TIMEOUT_MS,
-        "Timed out checking enrolled authenticator factors. Please retry."
-      );
+        const activeVerified = sortTotpFactorsNewestFirst(
+          (factorsData?.totp || []).filter((f) => f.status === "verified")
+        ).map((f) => ({
+          id: f.id,
+          friendly_name: f.friendly_name || "MockMate Authenticator",
+          factor_type: f.factor_type || "totp",
+          status: f.status || "verified",
+          created_at: f.created_at,
+          updated_at: f.updated_at,
+        }));
 
-      if (factorsErr) {
-        console.warn("[MFA_LIST_FACTORS_WARN]", factorsErr.message);
-        if (isTotpDisabledError(factorsErr)) {
-          setTotpDisabledInSupabase(true);
-          return;
-        }
-        throw new Error(factorsErr.message || "Failed to load authenticator configuration.");
-      }
+        setVerifiedFactors(activeVerified);
 
-      const verifiedFactor = factorsData?.totp?.find((f) => f.status === "verified");
+        // If verified factor(s) exist:
+        if (activeVerified.length > 0 && !opts.afterRecovery) {
+          // If user came with ?setup=true while at AAL1, client unenroll is disallowed by Supabase:
+          // surface verified factor AND open recovery panel instead of silently failing.
+          if (forceSetup && currentAal !== "aal2") {
+            setIsExistingFactor(true);
+            setFactorId(activeVerified[0].id);
+            setQrCodeSvg(null);
+            setSecretKey(null);
+            setShowRecovery(true);
+            setError(
+              "An existing verified authenticator factor is already active. Enter its 6-digit code, or verify your identity below to reset & re-enroll."
+            );
+            return;
+          }
 
-      if (verifiedFactor && !forceSetup) {
-        setIsExistingFactor(true);
-        setFactorId(verifiedFactor.id);
-        return;
-      }
-
-      if (factorsData?.all) {
-        for (const factor of factorsData.all) {
-          if (factor.status === "unverified" || (forceSetup && factor.status === "verified")) {
-            await withTimeout(
-              supabase.auth.mfa.unenroll({ factorId: factor.id }),
-              MFA_TIMEOUT_MS,
-              "Timed out resetting stale authenticator factor."
-            ).catch(() => {});
+          // Already at AAL2 and explicitly requested setup/reset? Keep user confirmation clear.
+          if (!forceSetup) {
+            setIsExistingFactor(true);
+            setFactorId(activeVerified[0].id);
+            setQrCodeSvg(null);
+            setSecretKey(null);
+            return;
           }
         }
-      }
 
-      setIsExistingFactor(false);
-      const { data: enrollData, error: enrollErr } = await withTimeout(
-        supabase.auth.mfa.enroll({
-          factorType: "totp",
-          friendlyName: `MockMate Admin (${userRole})`,
-        }),
-        MFA_TIMEOUT_MS,
-        "Timed out generating authenticator QR code. Please retry."
-      );
-
-      if (enrollErr) {
-        if (isTotpDisabledError(enrollErr)) {
-          setTotpDisabledInSupabase(true);
-          return;
+        // 3. Remove ONLY stale unverified TOTP factors BEFORE enrolling cleanly (explicitly check errors)
+        const allFactors = factorsData?.all || [];
+        for (const factor of allFactors) {
+          if (factor.status === "unverified") {
+            const { error: unenrollErr } = await withTimeout(
+              supabase.auth.mfa.unenroll({ factorId: factor.id }),
+              MFA_TIMEOUT_MS,
+              "Timed out cleaning up incomplete authenticator setup."
+            );
+            if (mySeq !== initSeqRef.current) return;
+            if (unenrollErr) {
+              console.warn("[MFA_UNVERIFIED_CLEANUP_WARN]", unenrollErr.message);
+            }
+          }
         }
-        throw new Error(enrollErr.message);
-      }
 
-      if (enrollData?.totp) {
-        setFactorId(enrollData.id);
-        setQrCodeSvg(enrollData.totp.qr_code);
-        setSecretKey(enrollData.totp.secret);
-      } else {
-        throw new Error("Authenticator enrollment did not return a QR code. Please retry.");
+        // 4. Enroll single fresh Supabase TOTP factor (with explicit issuer and collision-safe friendlyName)
+        setIsExistingFactor(false);
+        const baseName = `MockMate Admin (${userRole})`;
+        let enrollRes = await withTimeout(
+          supabase.auth.mfa.enroll({
+            factorType: "totp",
+            issuer: "MockMate",
+            friendlyName: baseName,
+          }),
+          MFA_TIMEOUT_MS,
+          "Timed out generating authenticator QR code. Please retry."
+        );
+        if (mySeq !== initSeqRef.current) return;
+
+        // Retry once with unique suffix ONLY if friendlyName conflicted
+        if (
+          enrollRes.error &&
+          ((enrollRes.error as any)?.code === "mfa_factor_name_conflict" ||
+            enrollRes.error.message?.toLowerCase().includes("friendly name"))
+        ) {
+          const uniqueSuffix = new Date().toISOString().slice(11, 19).replace(/:/g, "");
+          enrollRes = await withTimeout(
+            supabase.auth.mfa.enroll({
+              factorType: "totp",
+              issuer: "MockMate",
+              friendlyName: `${baseName} #${uniqueSuffix}`,
+            }),
+            MFA_TIMEOUT_MS,
+            "Timed out generating authenticator QR code. Please retry."
+          );
+          if (mySeq !== initSeqRef.current) return;
+        }
+
+        if (enrollRes.error) {
+          if (isMfaDisabledError(enrollRes.error)) {
+            setTotpDisabledInSupabase(true);
+            return;
+          }
+          throw new Error(formatMfaErrorMessage(enrollRes.error, { phase: "init" }));
+        }
+
+        const enrollData = enrollRes.data;
+        const consistency = verifyEnrollmentConsistency(enrollData as any);
+        if (!consistency.valid) {
+          throw new Error(consistency.reason || "Invalid authenticator enrollment payload.");
+        }
+
+        // Bind factorId, QR code, and secret atomically from the exact same enroll() response
+        setFactorId(enrollData!.id);
+        setQrCodeSvg(enrollData!.totp.qr_code);
+        setSecretKey(enrollData!.totp.secret);
+      } catch (err: any) {
+        if (mySeq !== initSeqRef.current) return;
+        console.error("[MFA_INIT_ERROR]", err?.message || "Initialization error");
+        if (isMfaDisabledError(err)) {
+          setTotpDisabledInSupabase(true);
+        } else {
+          setError(formatMfaErrorMessage(err, { phase: "init" }));
+        }
+      } finally {
+        initInFlightRef.current = false;
+        if (mySeq === initSeqRef.current) {
+          setLoading(false);
+        }
       }
-    } catch (err: any) {
-      console.error("[MFA_INIT_ERROR]", err);
-      if (isTotpDisabledError(err)) {
-        setTotpDisabledInSupabase(true);
-      } else {
-        setError(err?.message || "Failed to initialize 2-step verification.");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [forceSetup, safeRedirectPath, sessionExpiredReason, userRole]);
+    },
+    [forceSetup, safeRedirectPath, sessionExpiredReason, userRole]
+  );
 
   useEffect(() => {
     if (!hasServerVerifiedFactor && !initialMfaDisabled) {
@@ -239,7 +340,7 @@ export function AdminMfaEnrollment({
     }
 
     if (!factorId) {
-      setError("No MFA factor found. Please retry setup.");
+      setError("No MFA factor found. Click Retry below to reload setup.");
       return;
     }
 
@@ -248,9 +349,36 @@ export function AdminMfaEnrollment({
 
     try {
       const supabase = createClient();
+
+      // Step 1: Explicitly create a challenge bound to the exact displayed factorId
+      const { data: challengeData, error: challengeErr } = await withTimeout(
+        supabase.auth.mfa.challenge({ factorId }),
+        MFA_TIMEOUT_MS,
+        "Timed out starting authenticator verification challenge. Please try again."
+      );
+
+      if (challengeErr) {
+        if (isMfaDisabledError(challengeErr)) {
+          setTotpDisabledInSupabase(true);
+          return;
+        }
+        throw new Error(
+          formatMfaErrorMessage(challengeErr, {
+            hasExistingFactor: isExistingFactor,
+            phase: "challenge",
+          })
+        );
+      }
+
+      if (!challengeData?.id) {
+        throw new Error("Verification challenge ID was not returned. Please try again.");
+      }
+
+      // Step 2: Explicitly verify using matching factorId + challengeId + 6-digit code
       const { error: verifyErr } = await withTimeout(
-        supabase.auth.mfa.challengeAndVerify({
+        supabase.auth.mfa.verify({
           factorId,
+          challengeId: challengeData.id,
           code: cleanCode,
         }),
         MFA_TIMEOUT_MS,
@@ -258,15 +386,35 @@ export function AdminMfaEnrollment({
       );
 
       if (verifyErr) {
-        if (isTotpDisabledError(verifyErr)) {
+        if (isMfaDisabledError(verifyErr)) {
           setTotpDisabledInSupabase(true);
           return;
         }
         throw new Error(
-          verifyErr.message || "Invalid authenticator code. Please check your app and try again."
+          formatMfaErrorMessage(verifyErr, {
+            hasExistingFactor: isExistingFactor,
+            phase: "verify",
+          })
         );
       }
 
+      // Step 3: Verify client session transitioned to AAL2 before establishing server session
+      const { data: aalAfter } = await withTimeout(
+        supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+        MFA_TIMEOUT_MS,
+        "Session assurance check timed out."
+      );
+      if (aalAfter?.currentLevel !== "aal2") {
+        await supabase.auth.refreshSession().catch(() => {});
+        const { data: aalRetried } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aalRetried?.currentLevel !== "aal2") {
+          throw new Error(
+            "Verification succeeded, but your browser session did not upgrade to AAL2. Please refresh and sign in again."
+          );
+        }
+      }
+
+      // Step 4: Verify server sees AAL2 session cookies & start admin session / optional trusted device
       if (rememberDevice) {
         const tdRes = await withTimeout(
           fetch("/api/admin/auth/trusted-devices", {
@@ -280,17 +428,25 @@ export function AdminMfaEnrollment({
         );
         if (!tdRes.ok) {
           const tdData = await tdRes.json().catch(() => ({}));
-          console.warn("[MFA_TRUSTED_DEVICE_WARN]", tdData?.error || tdRes.status);
-          // Fallback to establishing session cleanly even if device registration warned
-          await fetch("/api/admin/auth/session", {
+          if (tdRes.status === 403 || tdRes.status === 401) {
+            throw new Error(
+              tdData?.error ||
+                "Server session is not synchronized at AAL2 yet. Please retry or sign out and log back in."
+            );
+          }
+          // Fallback to establishing session cleanly if trusted-device table hasn't migrated yet
+          const sessRes = await fetch("/api/admin/auth/session", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "start", authMethod: "totp" }),
-          }).catch(() => {});
+          });
+          if (!sessRes.ok) {
+            throw new Error("Unable to start admin session on server. Please try again.");
+          }
         }
       } else {
-        await withTimeout(
+        const sessRes = await withTimeout(
           fetch("/api/admin/auth/session", {
             method: "POST",
             credentials: "same-origin",
@@ -299,7 +455,14 @@ export function AdminMfaEnrollment({
           }),
           MFA_TIMEOUT_MS,
           "Starting admin session timed out. Please retry."
-        ).catch(() => {});
+        );
+        if (!sessRes.ok) {
+          const sessData = await sessRes.json().catch(() => ({}));
+          throw new Error(
+            sessData?.error ||
+              "Server did not confirm your AAL2 session cookies. Please reload and try again."
+          );
+        }
       }
 
       setSuccess(true);
@@ -312,6 +475,75 @@ export function AdminMfaEnrollment({
       setVerifying(false);
     }
   };
+
+  const handleRecoveryReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryError(null);
+    setRecoverySuccessNote(null);
+
+    if (!recoveryCredential.trim()) {
+      setRecoveryError(
+        recoveryMethod === "password"
+          ? "Enter your account password to verify your identity."
+          : "Enter your server ADMIN_RECOVERY_KEY to verify your identity."
+      );
+      return;
+    }
+
+    if (recoveryConfirmText.trim().toUpperCase().replace(/\s+/g, "_") !== "RESET_MFA") {
+      setRecoveryError('Type "RESET MFA" to confirm removing existing MFA factors.');
+      return;
+    }
+
+    if (!recoveryAckChecked) {
+      setRecoveryError("Please tick the confirmation box to proceed.");
+      return;
+    }
+
+    setRecovering(true);
+    try {
+      const res = await withTimeout(
+        fetch("/api/admin/auth/mfa-recovery", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            verificationMethod: recoveryMethod,
+            credential: recoveryCredential,
+            confirmPhrase: recoveryConfirmText,
+            acknowledgeRemoval: recoveryAckChecked,
+          }),
+        }),
+        MFA_TIMEOUT_MS,
+        "Recovery request timed out. Please try again."
+      );
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to verify identity for MFA reset.");
+      }
+
+      setShowRecovery(false);
+      setRecoveryCredential("");
+      setRecoveryConfirmText("");
+      setRecoveryAckChecked(false);
+      setVerifyCode("");
+      setIsExistingFactor(false);
+      setFactorId(null);
+      setVerifiedFactors([]);
+      setRecoverySuccessNote(
+        "Old authenticator factors removed. Scan this new QR code in Google Authenticator and enter the 6-digit code to complete enrollment."
+      );
+
+      await initMfa({ bypassLock: true, afterRecovery: true });
+    } catch (err: any) {
+      setRecoveryError(err?.message || "Unable to reset MFA factor.");
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  const activeFactorSummary = verifiedFactors.find((f) => f.id === factorId);
 
   return (
     <div className="min-h-screen bg-surface text-foreground flex items-center justify-center p-4">
@@ -366,6 +598,17 @@ export function AdminMfaEnrollment({
           </div>
         )}
 
+        {/* Recovery Success Notice */}
+        {recoverySuccessNote && !success && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 text-xs flex items-start gap-2.5"
+          >
+            <KeyRound className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
+            <p className="leading-relaxed">{recoverySuccessNote}</p>
+          </div>
+        )}
+
         {/* Success State */}
         {success && (
           <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 text-emerald-800 dark:text-emerald-200 text-xs text-center space-y-2">
@@ -398,7 +641,7 @@ export function AdminMfaEnrollment({
             <ol className="text-xs text-muted-foreground list-decimal list-inside space-y-1">
               <li>Open your Supabase Project Dashboard</li>
               <li>
-                Go to <strong className="text-foreground">Authentication → Sign In / Providers</strong>
+                Go to <strong className="text-foreground">Authentication → Multi-Factor Authentication</strong>
               </li>
               <li>
                 Enable <strong className="text-foreground">TOTP (App Authenticator)</strong> and Save
@@ -406,7 +649,7 @@ export function AdminMfaEnrollment({
             </ol>
             <button
               type="button"
-              onClick={initMfa}
+              onClick={() => initMfa({ bypassLock: true })}
               className="w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -423,12 +666,12 @@ export function AdminMfaEnrollment({
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="break-words min-w-0">{error}</span>
+              <span className="break-words min-w-0 leading-relaxed">{error}</span>
             </div>
             {!qrCodeSvg && !isExistingFactor && (
               <button
                 type="button"
-                onClick={initMfa}
+                onClick={() => initMfa({ bypassLock: true })}
                 className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-muted hover:bg-border text-foreground font-semibold transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -446,7 +689,7 @@ export function AdminMfaEnrollment({
             </p>
             <button
               type="button"
-              onClick={initMfa}
+              onClick={() => initMfa({ bypassLock: true })}
               className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors shadow-sm"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -486,10 +729,10 @@ export function AdminMfaEnrollment({
               {secretKey && (
                 <div className="space-y-1 text-left pt-1">
                   <label className="text-[11px] font-medium text-muted-foreground">
-                    Manual setup key:
+                    Manual setup key (matches the QR code above):
                   </label>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 bg-card border border-border rounded-lg px-2.5 py-2 text-xs text-accent-text font-mono tracking-wider overflow-x-auto">
+                    <code className="flex-1 bg-card border border-border rounded-lg px-2.5 py-2 text-xs text-accent-text font-mono tracking-wider overflow-x-auto select-all">
                       {secretKey}
                     </code>
                     <button
@@ -507,6 +750,11 @@ export function AdminMfaEnrollment({
                     </button>
                   </div>
                 </div>
+              )}
+              {factorId && (
+                <p className="text-[10px] font-mono text-muted-foreground">
+                  Enrolling factor …{factorId.slice(-6)} · Ensure phone clock is set to Automatic
+                </p>
               )}
             </div>
 
@@ -558,59 +806,211 @@ export function AdminMfaEnrollment({
           </div>
         )}
 
-        {/* Verify-Only Form (Existing Factor) */}
+        {/* Verify-Only Form (Existing Verified Factor) */}
         {!loading && !success && isExistingFactor && !totpDisabledInSupabase && (
-          <form onSubmit={handleVerify} className="space-y-4">
-            <p className="text-xs text-secondary leading-relaxed">
-              Enter the 6-digit verification code from your authenticator app for{" "}
-              <strong className="text-foreground">MockMate</strong>.
-            </p>
+          <div className="space-y-4">
+            <form onSubmit={handleVerify} className="space-y-4">
+              <div className="space-y-1.5">
+                <p className="text-xs text-secondary leading-relaxed">
+                  Enter the 6-digit verification code from Google Authenticator for{" "}
+                  <strong className="text-foreground">MockMate</strong>.
+                </p>
+                {activeFactorSummary && (
+                  <p className="text-[11px] text-muted-foreground font-mono">
+                    Factor: {activeFactorSummary.friendly_name} (…{activeFactorSummary.id.slice(-6)})
+                  </p>
+                )}
+              </div>
 
-            <div>
-              <label htmlFor="mfa-verify-code" className="sr-only">
-                6-digit authenticator code
+              {verifiedFactors.length > 1 && (
+                <div className="space-y-1">
+                  <label htmlFor="mfa-factor-select" className="text-[11px] font-medium text-muted-foreground">
+                    Multiple enrolled authenticators detected — choose factor:
+                  </label>
+                  <select
+                    id="mfa-factor-select"
+                    value={factorId || ""}
+                    onChange={(e) => {
+                      setFactorId(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full bg-surface border border-input rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {verifiedFactors.map((f, idx) => (
+                      <option key={f.id} value={f.id}>
+                        {idx === 0 ? "Latest · " : ""}
+                        {f.friendly_name} (…{f.id.slice(-6)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="mfa-verify-code" className="sr-only">
+                  6-digit authenticator code
+                </label>
+                <input
+                  ref={inputRef}
+                  id="mfa-verify-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={verifyCode}
+                  onChange={(e) => handleCodeChange(e.target.value)}
+                  onPaste={handleCodePaste}
+                  placeholder="123456"
+                  className="w-full bg-surface border border-input rounded-xl p-3 text-center text-xl font-mono tracking-widest text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  autoFocus
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface border border-border cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberDevice}
+                  onChange={(e) => setRememberDevice(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-border text-indigo-600 focus:ring-indigo-500 shrink-0"
+                />
+                <span className="text-xs text-secondary leading-relaxed">
+                  <strong className="text-foreground block">
+                    Remember this device for {trustedDeviceDays} days
+                  </strong>
+                  Skips daily prompts on this browser for normal views. Sensitive actions still require a fresh code.
+                </span>
               </label>
-              <input
-                ref={inputRef}
-                id="mfa-verify-code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                value={verifyCode}
-                onChange={(e) => handleCodeChange(e.target.value)}
-                onPaste={handleCodePaste}
-                placeholder="123456"
-                className="w-full bg-surface border border-input rounded-xl p-3 text-center text-xl font-mono tracking-widest text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                autoFocus
-              />
+
+              <ButtonLoading
+                type="submit"
+                loading={verifying}
+                loadingText="Verifying..."
+                disabled={verifyCode.length < 6}
+                className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <span>Verify &amp; Continue</span>
+              </ButtonLoading>
+            </form>
+
+            {/* Safe Identity-Verified Recovery Panel */}
+            <div className="pt-2 border-t border-border">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRecovery((prev) => !prev);
+                  setRecoveryError(null);
+                }}
+                className="text-xs font-medium text-accent-text hover:underline inline-flex items-center gap-1.5"
+              >
+                <LifeBuoy className="w-3.5 h-3.5" />
+                <span>
+                  {showRecovery
+                    ? "Hide authenticator recovery"
+                    : "Lost access or codes failing? Reset & re-enroll authenticator"}
+                </span>
+              </button>
+
+              {showRecovery && (
+                <form
+                  onSubmit={handleRecoveryReset}
+                  className="mt-3 p-4 rounded-xl bg-surface border border-border space-y-3"
+                >
+                  <p className="text-xs text-secondary leading-relaxed">
+                    Verify your identity and explicitly confirm removing the old factor so you can scan a fresh QR code.
+                  </p>
+
+                  {hasRecoveryKeyConfigured && (
+                    <div className="flex items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setRecoveryMethod("password")}
+                        className={`px-2.5 py-1.5 rounded-lg border font-medium ${
+                          recoveryMethod === "password"
+                            ? "bg-accent-soft text-accent-text border-indigo-300 dark:border-indigo-700"
+                            : "bg-card text-muted-foreground border-border"
+                        }`}
+                      >
+                        Account Password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRecoveryMethod("recovery_key")}
+                        className={`px-2.5 py-1.5 rounded-lg border font-medium ${
+                          recoveryMethod === "recovery_key"
+                            ? "bg-accent-soft text-accent-text border-indigo-300 dark:border-indigo-700"
+                            : "bg-card text-muted-foreground border-border"
+                        }`}
+                      >
+                        Server Recovery Key
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label htmlFor="mfa-recovery-cred" className="text-[11px] font-medium text-foreground block">
+                      {recoveryMethod === "password"
+                        ? "Current account password"
+                        : "Server ADMIN_RECOVERY_KEY"}
+                    </label>
+                    <input
+                      id="mfa-recovery-cred"
+                      type="password"
+                      autoComplete="current-password"
+                      value={recoveryCredential}
+                      onChange={(e) => setRecoveryCredential(e.target.value)}
+                      placeholder={
+                        recoveryMethod === "password"
+                          ? "Enter your MockMate password"
+                          : "Enter configured ADMIN_RECOVERY_KEY"
+                      }
+                      className="w-full bg-card border border-input rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="mfa-recovery-confirm" className="text-[11px] font-medium text-foreground block">
+                      Type <code className="font-mono font-bold">RESET MFA</code> to confirm
+                    </label>
+                    <input
+                      id="mfa-recovery-confirm"
+                      type="text"
+                      value={recoveryConfirmText}
+                      onChange={(e) => setRecoveryConfirmText(e.target.value)}
+                      placeholder="RESET MFA"
+                      className="w-full bg-card border border-input rounded-lg px-3 py-2 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2 text-[11px] text-secondary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={recoveryAckChecked}
+                      onChange={(e) => setRecoveryAckChecked(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-border text-rose-600"
+                    />
+                    <span>
+                      I confirm removing my existing MFA factor(s) and will immediately enroll & verify a new authenticator code.
+                    </span>
+                  </label>
+
+                  {recoveryError && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400 break-words">
+                      {recoveryError}
+                    </p>
+                  )}
+
+                  <ButtonLoading
+                    type="submit"
+                    loading={recovering}
+                    loadingText="Verifying & Resetting..."
+                    className="w-full min-h-[40px] py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+                  >
+                    Verify Identity &amp; Re-Enroll MFA
+                  </ButtonLoading>
+                </form>
+              )}
             </div>
-
-            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface border border-border cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberDevice}
-                onChange={(e) => setRememberDevice(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border text-indigo-600 focus:ring-indigo-500 shrink-0"
-              />
-              <span className="text-xs text-secondary leading-relaxed">
-                <strong className="text-foreground block">
-                  Remember this device for {trustedDeviceDays} days
-                </strong>
-                Skips daily prompts on this browser for normal views. Sensitive actions still require a fresh code.
-              </span>
-            </label>
-
-            <ButtonLoading
-              type="submit"
-              loading={verifying}
-              loadingText="Verifying..."
-              disabled={verifyCode.length < 6}
-              className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-            >
-              <span>Verify &amp; Continue</span>
-            </ButtonLoading>
-          </form>
+          </div>
         )}
 
         {/* Footer Links */}
@@ -623,7 +1023,7 @@ export function AdminMfaEnrollment({
           </Link>
           <button
             type="button"
-            onClick={initMfa}
+            onClick={() => initMfa({ bypassLock: true })}
             className="hover:text-foreground inline-flex items-center gap-1 transition-colors py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
           >
             <RefreshCw className="w-3 h-3" />

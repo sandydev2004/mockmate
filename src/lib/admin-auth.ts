@@ -36,6 +36,11 @@ import {
   validateAdminSessionCookie,
 } from "@/lib/admin-sessions";
 import { verifyStepUpAuth } from "@/lib/step-up";
+import {
+  SafeMfaFactorSummary,
+  isMfaDisabledError,
+  sortTotpFactorsNewestFirst,
+} from "@/lib/admin-mfa";
 
 const rscCache: <T extends (...args: any[]) => any>(fn: T) => T =
   typeof (React as any).cache === "function"
@@ -519,6 +524,7 @@ export interface AdminMfaState {
   nextLevel: string | null;
   aalError: string | null;
   verifiedFactorId: string | null;
+  verifiedFactors: SafeMfaFactorSummary[];
   mfaDisabled: boolean;
   factorsError: string | null;
   mfaAalMs: number;
@@ -543,20 +549,27 @@ export const getAdminMfaState = rscCache(
       const elapsed = Math.round(performance.now() - t0);
       const aalMsg = aalRes.error?.message || null;
       const facMsg = factorsRes.error?.message || null;
-      const disabledCheck = `${aalMsg || ""} ${facMsg || ""}`.toLowerCase();
       const mfaDisabled =
-        disabledCheck.includes("not allowed") ||
-        disabledCheck.includes("disabled") ||
-        disabledCheck.includes("not enabled") ||
-        (factorsRes.error as any)?.code === "mfa_factor_type_not_allowed";
+        isMfaDisabledError(aalRes.error) || isMfaDisabledError(factorsRes.error);
 
-      const verifiedFactor = factorsRes.data?.totp?.find((f) => f.status === "verified");
+      const rawVerified = (factorsRes.data?.totp || []).filter(
+        (f: any) => f.status === "verified"
+      );
+      const sortedVerified = sortTotpFactorsNewestFirst(rawVerified).map((f: any) => ({
+        id: f.id,
+        friendly_name: f.friendly_name || "MockMate Authenticator",
+        factor_type: f.factor_type || "totp",
+        status: f.status || "verified",
+        created_at: f.created_at,
+        updated_at: f.updated_at,
+      }));
 
       return {
         currentLevel: aalRes.data?.currentLevel || null,
         nextLevel: aalRes.data?.nextLevel || null,
         aalError: aalMsg,
-        verifiedFactorId: verifiedFactor?.id || null,
+        verifiedFactorId: sortedVerified[0]?.id || null,
+        verifiedFactors: sortedVerified,
         mfaDisabled,
         factorsError: facMsg,
         mfaAalMs: elapsed,
@@ -576,7 +589,8 @@ export const getAdminMfaState = rscCache(
       nextLevel: aalRes.data?.nextLevel || null,
       aalError: aalRes.error?.message || null,
       verifiedFactorId: null,
-      mfaDisabled: false,
+      verifiedFactors: [],
+      mfaDisabled: isMfaDisabledError(aalRes.error),
       factorsError: null,
       mfaAalMs: elapsed,
       mfaFactorsMs: 0,

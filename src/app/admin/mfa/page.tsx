@@ -5,6 +5,7 @@ import { getTrustedDeviceDays } from "@/lib/admin-config";
 import { AdminMfaEnrollment } from "@/components/admin/AdminMfaEnrollment";
 import { MfaErrorBoundary } from "@/components/admin/MfaErrorBoundary";
 import { logAdminDenial, getAdminMfaState } from "@/lib/admin-auth";
+import { SafeMfaFactorSummary } from "@/lib/admin-mfa";
 import { redirect } from "next/navigation";
 import { ShieldAlert, ArrowLeft, LogOut } from "lucide-react";
 import Link from "next/link";
@@ -99,8 +100,12 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
 
   // Pre-check server MFA state via shared React cache (parallel AAL + factors, 5s timeout)
   let initialExistingFactorId: string | null = null;
+  let initialVerifiedFactors: SafeMfaFactorSummary[] = [];
   let initialMfaDisabled = false;
   let initialServerError: string | null = null;
+  const hasRecoveryKeyConfigured = Boolean(
+    process.env.ADMIN_RECOVERY_KEY && process.env.ADMIN_RECOVERY_KEY.trim().length >= 8
+  );
 
   const tMfa0 = performance.now();
   try {
@@ -114,6 +119,7 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
     }
 
     initialMfaDisabled = mfaState.mfaDisabled;
+    initialVerifiedFactors = mfaState.verifiedFactors || [];
     if (!forceSetup && mfaState.verifiedFactorId) {
       initialExistingFactorId = mfaState.verifiedFactorId;
     }
@@ -124,7 +130,7 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
     console.log(
       `[ADMIN_GUARD_TIMING] path=/admin/mfa mfaAalMs=${mfaState.mfaAalMs} mfaFactorsMs=${mfaState.mfaFactorsMs} totalMs=${Math.round(
         performance.now() - tMfa0
-      )} hasFactor=${Boolean(initialExistingFactorId)} mfaDisabled=${initialMfaDisabled} sessionExpired=${isSessionExpired} outcome=render_mfa_page`
+      )} hasFactor=${Boolean(initialExistingFactorId)} factorCount=${initialVerifiedFactors.length} mfaDisabled=${initialMfaDisabled} sessionExpired=${isSessionExpired} outcome=render_mfa_page`
     );
   } catch (err: any) {
     if (err?.digest?.startsWith("NEXT_REDIRECT")) {
@@ -143,10 +149,12 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
         redirectPath={redirectPath}
         forceSetup={forceSetup}
         initialExistingFactorId={initialExistingFactorId}
+        initialVerifiedFactors={initialVerifiedFactors}
         initialMfaDisabled={initialMfaDisabled}
         initialServerError={initialServerError}
         sessionExpiredReason={expiredType}
         trustedDeviceDays={trustedDeviceDays}
+        hasRecoveryKeyConfigured={hasRecoveryKeyConfigured}
       />
     </MfaErrorBoundary>
   );
