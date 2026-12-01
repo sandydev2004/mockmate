@@ -461,11 +461,37 @@ MockMate includes a production-grade operations and security panel located at `/
 - **SHA-256 Hash Chain**: Every audit entry stores a deterministic hash of its predecessor (`prev_hash`) and its contents (`entry_hash`).
 - **Log Verification Tool**: Super administrators can trigger `/api/admin/audit/verify` to detect any altered records, broken pointers, or missing entries.
 
-### Network Hardening & Session Security
-- **Short Sessions**: 30-minute idle timeout with 8-hour maximum session lifetime.
-- **Global Signout**: "Sign Out Everywhere" endpoint (`POST /api/admin/auth/signout-all`) invalidates all active sessions for the administrator.
+### Network Hardening, Trusted Devices & Session Security
+- **Session Limits**: Configurable **2-hour idle timeout** (`ADMIN_SESSION_IDLE_HOURS=2`) and **12-hour maximum lifetime** (`ADMIN_SESSION_MAX_HOURS=12`). Expired sessions display a friendly *"Session expired, verify again"* screen instead of blank errors.
+- **Trusted Devices (Low-Friction Login)**: On `/admin/mfa`, ticking **"Remember this device for 14 days"** (`TRUSTED_DEVICE_DAYS`, default `14`, max `30`) stores a SHA-256 hash in `admin_trusted_devices` (RLS + server-only writes) and issues a `httpOnly`, `SameSite=Strict`, `Secure` cookie scoped to `/admin`. Normal admin views accept AAL1 + valid trusted device for the same user, browser, password epoch, and role; sensitive actions (delete user/data, role changes, CSV exports, settings/kill-switch updates, bulk credit grants) always require a fresh 6-digit TOTP code within the last 5 minutes.
+- **Dev-Only MFA Bypass**: Setting `ADMIN_REQUIRE_MFA=false` skips MFA **only** when `NODE_ENV=development`. In production builds it is strictly ignored, a warning is logged, and `/admin/security` renders a red warning banner whenever the flag is set.
+- **Global Signout & Revocation**: Manage trusted devices and active sessions on `/admin/security` or trigger `POST /api/admin/auth/signout-all`.
 - **Optional IP Allowlist**: Controlled via `ADMIN_ALLOWED_IPS=127.0.0.1,192.168.1.100`. In emergencies, super admins can bypass the allowlist using the secret `x-admin-recovery-token` matching `ADMIN_RECOVERY_KEY`.
 - **Security Headers**: Admin routes enforce strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and CSRF/Origin validation on state-changing requests.
+
+### Admin Lockout Recovery & First-Admin SQL
+
+#### Promote First `super_admin` Account
+Sign up or sign in once with your admin email, then run this query in **Supabase Dashboard → SQL Editor**:
+```sql
+UPDATE public.profiles
+SET role = 'super_admin'
+WHERE lower(email) = lower('your-admin-email@example.com');
+```
+*(After running the SQL, visit `/admin` — you will be prompted once to scan the QR code in Google Authenticator.)*
+
+#### Reset a Locked-Out Admin (Lost Authenticator / Broken MFA Factor)
+If an administrator loses access to Google Authenticator:
+1. Open your **Supabase Project Dashboard**.
+2. Go to **Authentication → Users** and select the locked-out administrator account.
+3. Scroll to **MFA Factors** and click **Remove MFA factors** (delete all listed TOTP factors).
+4. Optional (if you also want to clear active trusted devices/sessions in SQL Editor):
+   ```sql
+   UPDATE public.admin_trusted_devices
+   SET revoked_at = now(), revoked_reason = 'owner_mfa_recovery'
+   WHERE user_id = '<USER_UUID>' AND revoked_at IS NULL;
+   ```
+5. Ask the administrator to visit `/admin/mfa` — MockMate will detect zero enrolled factors and show a fresh QR code to re-link Google Authenticator.
 
 ### Admin Features & Capabilities
 1. **Overview Dashboard (`/admin`)**:

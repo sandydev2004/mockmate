@@ -11,7 +11,8 @@ import {
   Edit2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
+import { StepUpTotpModal } from "@/components/admin/StepUpTotpModal";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
 import {
   AdminBadge,
@@ -42,6 +43,7 @@ export default function AdminProblemsPage() {
 
   // Delete confirm
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [pendingStepUpDeleteId, setPendingStepUpDeleteId] = useState<string | null>(null);
 
   const fetchProblems = async () => {
     if (problems.length === 0) setLoading(true);
@@ -70,9 +72,8 @@ export default function AdminProblemsPage() {
   const handleToggleActive = async (problem: any) => {
     const nextState = problem.is_active === false ? true : false;
     try {
-      const res = await fetch("/api/admin/problems", {
+      const res = await adminMutate("/api/admin/problems", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "toggle_active",
           id: problem.id,
@@ -89,13 +90,19 @@ export default function AdminProblemsPage() {
     }
   };
 
-  const handleDeleteProblem = async () => {
-    if (!deleteTargetId) return;
+  const handleDeleteProblem = async (overrideId?: string) => {
+    const targetId = overrideId || deleteTargetId;
+    if (!targetId) return;
     try {
-      const res = await fetch(`/api/admin/problems?id=${deleteTargetId}`, {
+      const res = await adminMutate(`/api/admin/problems?id=${targetId}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Failed to delete problem");
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401 && json?.code === "STEP_UP_REQUIRED") {
+        setPendingStepUpDeleteId(targetId);
+        return;
+      }
+      if (!res.ok) throw new Error(json?.error || "Failed to delete problem");
       setDeleteTargetId(null);
       toast.success("Problem deleted successfully.");
       fetchProblems();
@@ -109,9 +116,8 @@ export default function AdminProblemsPage() {
     if (!editingProblem) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/admin/problems", {
+      const res = await adminMutate("/api/admin/problems", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "save_problem",
           problem: editingProblem,
@@ -133,9 +139,8 @@ export default function AdminProblemsPage() {
     try {
       const parsed = JSON.parse(importJsonText);
       const problemsArray = Array.isArray(parsed) ? parsed : [parsed];
-      const res = await fetch("/api/admin/problems", {
+      const res = await adminMutate("/api/admin/problems", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "import",
           problems: problemsArray,
@@ -487,8 +492,22 @@ export default function AdminProblemsPage() {
         message="Are you sure you want to permanently remove this problem from the interview pool?"
         confirmText="Delete Problem"
         isDestructive={true}
-        onConfirm={handleDeleteProblem}
+        onConfirm={() => handleDeleteProblem()}
         onCancel={() => setDeleteTargetId(null)}
+      />
+
+      <StepUpTotpModal
+        open={Boolean(pendingStepUpDeleteId)}
+        title="Verify Authenticator to Delete Problem"
+        description="Deleting platform problem data requires a fresh 6-digit authenticator code (valid for 5 minutes)."
+        onClose={() => setPendingStepUpDeleteId(null)}
+        onVerified={() => {
+          const id = pendingStepUpDeleteId;
+          setPendingStepUpDeleteId(null);
+          if (id) {
+            handleDeleteProblem(id);
+          }
+        }}
       />
     </div>
   );

@@ -15,7 +15,8 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
+import { StepUpTotpModal } from "@/components/admin/StepUpTotpModal";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
 import { isAdminRole } from "@/lib/admin-permissions";
 import {
@@ -81,6 +82,7 @@ export default function AdminUsersPage() {
   // Suspend & Delete confirms
   const [suspendUserTarget, setSuspendUserTarget] = useState<UserItem | null>(null);
   const [deleteUserTarget, setDeleteUserTarget] = useState<UserItem | null>(null);
+  const [pendingStepUpAction, setPendingStepUpAction] = useState<"credits" | "delete" | null>(null);
 
   const fetchUsers = async () => {
     if (users.length === 0) setLoading(true);
@@ -155,16 +157,19 @@ export default function AdminUsersPage() {
     setActionLoading(true);
     setCreditError("");
     try {
-      const res = await fetch(`/api/admin/users/${selectedUser.id}`, {
+      const res = await adminMutate(`/api/admin/users/${selectedUser.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "adjust_credits",
           amount: creditDelta,
           reason: creditReason.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && data?.code === "STEP_UP_REQUIRED") {
+        setPendingStepUpAction("credits");
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Failed to adjust credits");
 
       toast.success(data.message || "Credits updated.");
@@ -181,9 +186,8 @@ export default function AdminUsersPage() {
   const handleToggleSuspend = async () => {
     if (!suspendUserTarget) return;
     try {
-      const res = await fetch(`/api/admin/users/${suspendUserTarget.id}`, {
+      const res = await adminMutate(`/api/admin/users/${suspendUserTarget.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "toggle_suspend",
           is_suspended: !suspendUserTarget.is_suspended,
@@ -206,12 +210,15 @@ export default function AdminUsersPage() {
   const handleSoftDelete = async () => {
     if (!deleteUserTarget) return;
     try {
-      const res = await fetch(`/api/admin/users/${deleteUserTarget.id}`, {
+      const res = await adminMutate(`/api/admin/users/${deleteUserTarget.id}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "DELETE" }),
+        body: JSON.stringify({ confirm: "CONFIRM_DELETE" }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 401 && json?.code === "STEP_UP_REQUIRED") {
+        setPendingStepUpAction("delete");
+        return;
+      }
       if (!res.ok) throw new Error(json.error || "Failed to delete user");
 
       toast.success(json.message || "User soft-deleted.");
@@ -684,6 +691,26 @@ export default function AdminUsersPage() {
         isDestructive={true}
         onConfirm={handleSoftDelete}
         onCancel={() => setDeleteUserTarget(null)}
+      />
+
+      <StepUpTotpModal
+        open={Boolean(pendingStepUpAction)}
+        title={
+          pendingStepUpAction === "delete"
+            ? "Verify Authenticator to Delete Account"
+            : "Verify Authenticator for Bulk Credit Adjustment"
+        }
+        description="This sensitive operation requires a fresh 6-digit Google Authenticator code (valid for 5 minutes)."
+        onClose={() => setPendingStepUpAction(null)}
+        onVerified={() => {
+          const act = pendingStepUpAction;
+          setPendingStepUpAction(null);
+          if (act === "credits") {
+            handleAdjustCredits();
+          } else if (act === "delete") {
+            handleSoftDelete();
+          }
+        }}
       />
     </div>
   );

@@ -3,6 +3,7 @@ import { withAdminApi } from "@/lib/admin-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logAdminAction } from "@/lib/audit";
 import { appStore } from "@/lib/store";
+import { verifyStepUpAuth } from "@/lib/step-up";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,13 @@ const revealSchema = z.object({
 
 export const POST = withAdminApi(
   async (adminUser, req: NextRequest) => {
+    if (!verifyStepUpAuth(req, adminUser.id)) {
+      return NextResponse.json(
+        { error: "Step-up authentication required to reveal sensitive candidate data", code: "STEP_UP_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
     const url = new URL(req.url);
     const segments = url.pathname.split("/");
     // URL pattern: /api/admin/users/[id]/reveal

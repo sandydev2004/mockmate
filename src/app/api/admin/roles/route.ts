@@ -6,6 +6,11 @@ import { appStore } from "@/lib/store";
 import { z } from "zod";
 import { verifyStepUpAuth, verifyTypedConfirmation } from "@/lib/step-up";
 import { sendAdminAlert } from "@/lib/admin-alerts";
+import {
+  bumpUserSecurityVersion,
+  revokeAllTrustedDevicesForUser,
+} from "@/lib/admin-trusted-device";
+import { revokeAllAdminSessionsForUser } from "@/lib/admin-sessions";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +102,21 @@ export const PATCH = withAdminApi(
         .eq("id", targetUserId);
     } catch {}
     appStore.updateProfile(targetUserId, { role: newRole });
+
+    // Role change invalidates all existing trusted devices & admin sessions for targetUserId
+    await Promise.all([
+      bumpUserSecurityVersion(targetUserId),
+      revokeAllTrustedDevicesForUser(targetUserId, "role_changed", {
+        id: adminUser.id,
+        email: adminUser.email,
+        req,
+      }),
+      revokeAllAdminSessionsForUser(targetUserId, "role_changed", {
+        id: adminUser.id,
+        email: adminUser.email,
+        req,
+      }),
+    ]);
 
     await logAdminAction({
       adminId: adminUser.id,

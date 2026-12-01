@@ -24,6 +24,8 @@ interface AdminMfaEnrollmentProps {
   initialExistingFactorId?: string | null;
   initialMfaDisabled?: boolean;
   initialServerError?: string | null;
+  sessionExpiredReason?: string | null;
+  trustedDeviceDays?: number;
 }
 
 const MFA_TIMEOUT_MS = 10000;
@@ -53,6 +55,8 @@ export function AdminMfaEnrollment({
   initialExistingFactorId = null,
   initialMfaDisabled = false,
   initialServerError = null,
+  sessionExpiredReason = null,
+  trustedDeviceDays = 14,
 }: AdminMfaEnrollmentProps) {
   const safeRedirectPath = getSafeAdminRedirectPath(redirectPath, "/admin");
   const hasServerVerifiedFactor = Boolean(initialExistingFactorId && !forceSetup);
@@ -63,12 +67,28 @@ export function AdminMfaEnrollment({
   const [qrCodeSvg, setQrCodeSvg] = useState<string | null>(null);
   const [secretKey, setSecretKey] = useState<string | null>(null);
   const [verifyCode, setVerifyCode] = useState("");
+  const [rememberDevice, setRememberDevice] = useState(false); // default OFF
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(initialServerError);
   const [success, setSuccess] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isExistingFactor, setIsExistingFactor] = useState(hasServerVerifiedFactor);
   const [totpDisabledInSupabase, setTotpDisabledInSupabase] = useState(initialMfaDisabled);
+
+  const getExpiredNoticeText = (reason: string): string => {
+    switch (reason) {
+      case "max_lifetime":
+        return "Your 12-hour maximum admin session has ended. Please verify with your 6-digit code again.";
+      case "revoked":
+        return "Your admin session was revoked from Admin Security. Please verify again to continue.";
+      case "role_changed":
+        return "Your role permissions were updated. Please verify with your 6-digit code again.";
+      case "credentials_changed":
+        return "Your account password changed. Please verify with your 6-digit code again.";
+      default:
+        return "Your admin session expired due to inactivity. Please verify again to continue.";
+    }
+  };
 
   const initMfa = useCallback(async () => {
     setLoading(true);
@@ -78,7 +98,7 @@ export function AdminMfaEnrollment({
     try {
       const supabase = createClient();
 
-      if (!forceSetup) {
+      if (!forceSetup && !sessionExpiredReason) {
         const { data: aalData, error: aalErr } = await withTimeout(
           supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
           MFA_TIMEOUT_MS,
@@ -170,7 +190,7 @@ export function AdminMfaEnrollment({
     } finally {
       setLoading(false);
     }
-  }, [forceSetup, safeRedirectPath, userRole]);
+  }, [forceSetup, safeRedirectPath, sessionExpiredReason, userRole]);
 
   useEffect(() => {
     if (!hasServerVerifiedFactor && !initialMfaDisabled) {
@@ -247,6 +267,41 @@ export function AdminMfaEnrollment({
         );
       }
 
+      if (rememberDevice) {
+        const tdRes = await withTimeout(
+          fetch("/api/admin/auth/trusted-devices", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          }),
+          MFA_TIMEOUT_MS,
+          "Registering trusted device timed out. Please retry."
+        );
+        if (!tdRes.ok) {
+          const tdData = await tdRes.json().catch(() => ({}));
+          console.warn("[MFA_TRUSTED_DEVICE_WARN]", tdData?.error || tdRes.status);
+          // Fallback to establishing session cleanly even if device registration warned
+          await fetch("/api/admin/auth/session", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "start", authMethod: "totp" }),
+          }).catch(() => {});
+        }
+      } else {
+        await withTimeout(
+          fetch("/api/admin/auth/session", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "start", authMethod: "totp" }),
+          }),
+          MFA_TIMEOUT_MS,
+          "Starting admin session timed out. Please retry."
+        ).catch(() => {});
+      }
+
       setSuccess(true);
       setTimeout(() => {
         window.location.assign(safeRedirectPath);
@@ -280,6 +335,8 @@ export function AdminMfaEnrollment({
             <h1 className="text-xl font-bold tracking-tight text-foreground">
               {success
                 ? "2-Step Login Verified"
+                : sessionExpiredReason
+                ? "Session expired, verify again"
                 : isExistingFactor
                 ? "Admin 2-Step Login"
                 : "Set Up 2-Step Login"}
@@ -292,6 +349,22 @@ export function AdminMfaEnrollment({
             </p>
           </div>
         </div>
+
+        {/* Friendly Session Expired Screen Banner */}
+        {sessionExpiredReason && !success && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Admin session expired — verify again</p>
+              <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
+                {getExpiredNoticeText(sessionExpiredReason)}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Success State */}
         {success && (
@@ -458,6 +531,20 @@ export function AdminMfaEnrollment({
                 className="w-full bg-surface border border-input rounded-xl p-3 text-center text-xl font-mono tracking-widest text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 autoFocus
               />
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface border border-border cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberDevice}
+                  onChange={(e) => setRememberDevice(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-border text-indigo-600 focus:ring-indigo-500 shrink-0"
+                />
+                <span className="text-xs text-secondary leading-relaxed">
+                  <strong className="text-foreground block">
+                    Remember this device for {trustedDeviceDays} days
+                  </strong>
+                  Skips daily prompts on this browser for normal views. Sensitive actions still require a fresh code.
+                </span>
+              </label>
               <ButtonLoading
                 type="submit"
                 loading={verifying}
@@ -498,6 +585,21 @@ export function AdminMfaEnrollment({
                 autoFocus
               />
             </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface border border-border cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberDevice}
+                onChange={(e) => setRememberDevice(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border text-indigo-600 focus:ring-indigo-500 shrink-0"
+              />
+              <span className="text-xs text-secondary leading-relaxed">
+                <strong className="text-foreground block">
+                  Remember this device for {trustedDeviceDays} days
+                </strong>
+                Skips daily prompts on this browser for normal views. Sensitive actions still require a fresh code.
+              </span>
+            </label>
 
             <ButtonLoading
               type="submit"

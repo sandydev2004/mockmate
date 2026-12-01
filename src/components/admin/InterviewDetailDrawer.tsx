@@ -12,7 +12,7 @@ import {
   ExternalLink,
   MessageSquare,
 } from "lucide-react";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
 import { AdminBadge, AdminDrawer } from "@/components/admin/AdminUi";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { useAdminToast } from "@/components/admin/AdminToast";
@@ -78,9 +78,8 @@ export function InterviewDetailDrawer({
     setShowSensitiveConfirm(false);
     setRevealingLoading(true);
     try {
-      const res = await fetch(`/api/admin/interviews/${interviewId}`, {
+      const res = await adminMutate(`/api/admin/interviews/${interviewId}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "log_sensitive_access",
           type: "all",
@@ -101,9 +100,8 @@ export function InterviewDetailDrawer({
     if (!interviewId) return;
     setSavingReview(true);
     try {
-      const res = await fetch(`/api/admin/interviews/${interviewId}`, {
+      const res = await adminMutate(`/api/admin/interviews/${interviewId}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "review", verdict, notes }),
       });
       const json = await res.json().catch(() => ({}));

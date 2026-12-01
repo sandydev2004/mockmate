@@ -51,6 +51,9 @@ export default function ResetPasswordPage() {
 
       if (updateErr) throw updateErr;
 
+      // Invalidate any trusted devices and admin sessions upon password change
+      await fetch("/api/auth/password-changed", { method: "POST" }).catch(() => {});
+
       setSuccess(true);
       setTimeout(() => {
         router.push("/login");

@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { Cpu, Layers, Power } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
 import { AdminBadge, AdminPageHeader } from "@/components/admin/AdminUi";
 import { useAdminToast } from "@/components/admin/AdminToast";
+import { StepUpTotpModal } from "@/components/admin/StepUpTotpModal";
 import { Skeleton } from "@/components/loading";
 
 export default function AdminAISettingsPage() {
@@ -28,6 +29,10 @@ export default function AdminAISettingsPage() {
     key: string;
     label: string;
     value: number;
+  } | null>(null);
+  const [pendingStepUpAction, setPendingStepUpAction] = useState<{
+    key: string;
+    value: any;
   } | null>(null);
 
   const fetchData = async () => {
@@ -58,13 +63,16 @@ export default function AdminAISettingsPage() {
   const updateSetting = async (key: string, value: any) => {
     setSavingKey(key);
     try {
-      const res = await fetch("/api/admin/ai-settings", {
+      const res = await adminMutate("/api/admin/ai-settings", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, value }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && data?.code === "STEP_UP_REQUIRED") {
+        setPendingStepUpAction({ key, value });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Failed to update setting");
 
       setPlatformSettings((prev: any) => ({ ...prev, [key]: value }));
@@ -354,6 +362,20 @@ export default function AdminAISettingsPage() {
           setPendingLimitSave(null);
         }}
         onCancel={() => setPendingLimitSave(null)}
+      />
+
+      <StepUpTotpModal
+        open={Boolean(pendingStepUpAction)}
+        title="Authenticator Verification Required"
+        description="Modifying platform settings or toggling the kill-switch requires a fresh 6-digit Google Authenticator code (valid for 5 minutes)."
+        onClose={() => setPendingStepUpAction(null)}
+        onVerified={() => {
+          const action = pendingStepUpAction;
+          setPendingStepUpAction(null);
+          if (action) {
+            updateSetting(action.key, action.value);
+          }
+        }}
       />
     </div>
   );

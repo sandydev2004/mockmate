@@ -5,13 +5,66 @@ export interface AdminFetchResult<T> {
   error: string | null;
   code?: string;
   requestId?: string;
+  sessionExpired?: boolean;
+  expiredReason?: string;
+  stepUpRequired?: boolean;
+}
+
+let clientContextProof: string | null = null;
+let clientAuthMethod: string | null = null;
+let clientStepUpToken: string | null = null;
+
+export function setAdminClientAuthContext(ctx: {
+  contextProof?: string | null;
+  authMethod?: string | null;
+}) {
+  if (ctx.contextProof) {
+    clientContextProof = ctx.contextProof;
+  }
+  if (ctx.authMethod) {
+    clientAuthMethod = ctx.authMethod;
+  }
+}
+
+export function setAdminStepUpToken(token: string | null) {
+  clientStepUpToken = token;
+}
+
+export function getAdminClientHeaders(extraHeaders?: HeadersInit): Record<string, string> {
+  const merged: Record<string, string> = {};
+  if (extraHeaders) {
+    if (extraHeaders instanceof Headers) {
+      extraHeaders.forEach((v, k) => {
+        merged[k] = v;
+      });
+    } else if (Array.isArray(extraHeaders)) {
+      for (const [k, v] of extraHeaders) {
+        merged[k] = v;
+      }
+    } else {
+      Object.assign(merged, extraHeaders);
+    }
+  }
+
+  if (clientContextProof && !merged["x-admin-context-token"]) {
+    merged["x-admin-context-token"] = clientContextProof;
+  }
+  if (clientAuthMethod && !merged["x-admin-auth-method"]) {
+    merged["x-admin-auth-method"] = clientAuthMethod;
+  }
+  if (clientStepUpToken && !merged["x-step-up-token"]) {
+    merged["x-step-up-token"] = clientStepUpToken;
+  }
+
+  return merged;
 }
 
 /**
  * Fetch helper for admin client pages:
  * 1. 15-second timeout via AbortController
  * 2. Extracts x-request-id and error codes for Vercel log tracking
- * 3. Handles 404 MFA/permission denials gracefully
+ * 3. Attaches HMAC-signed context proof & step-up token headers cleanly
+ * 4. Redirects cleanly on MFA / Session Expiry instead of leaving blank screens
  */
 export async function adminFetch<T>(
   url: string,
@@ -24,10 +77,10 @@ export async function adminFetch<T>(
     const res = await fetch(url, {
       ...options,
       signal: options.signal || controller.signal,
-      headers: {
+      headers: getAdminClientHeaders({
         Accept: "application/json",
         ...(options.headers || {}),
-      },
+      }),
     });
 
     const headerReqId = res.headers.get("x-request-id") || undefined;
@@ -37,7 +90,37 @@ export async function adminFetch<T>(
       const requestId = body?.request_id || body?.requestId || headerReqId;
       const code = body?.code;
 
-      // Handle MFA / Step-up authentication requirement: redirect to /admin/mfa
+      if (res.status === 401 && code === "ADMIN_SESSION_EXPIRED") {
+        if (typeof window !== "undefined") {
+          const redirectTarget = getSafeAdminRedirectPath(window.location.pathname, "/admin");
+          const expType = encodeURIComponent(body?.expired_reason || "idle");
+          window.location.href = `/admin/mfa?reason=session_expired&expired_type=${expType}&redirect=${encodeURIComponent(
+            redirectTarget
+          )}`;
+        }
+        return {
+          data: null,
+          error: body?.error || "Your admin session expired. Please verify your authenticator code again.",
+          code: "ADMIN_SESSION_EXPIRED",
+          sessionExpired: true,
+          expiredReason: body?.expired_reason,
+          requestId,
+        };
+      }
+
+      if (res.status === 401 && code === "STEP_UP_REQUIRED") {
+        return {
+          data: null,
+          error:
+            body?.error ||
+            "Fresh 6-digit authenticator verification is required for this sensitive action.",
+          code: "STEP_UP_REQUIRED",
+          stepUpRequired: true,
+          requestId,
+        };
+      }
+
+      // Handle MFA requirement: redirect cleanly to /admin/mfa
       if (res.status === 403 && (code === "MFA_REQUIRED" || body?.mfa_required)) {
         if (typeof window !== "undefined") {
           const redirectTarget = getSafeAdminRedirectPath(window.location.pathname, "/admin");
@@ -90,4 +173,17 @@ export async function adminFetch<T>(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+/**
+ * Raw mutation helper that automatically attaches admin context + step-up headers.
+ */
+export async function adminMutate(url: string, options: RequestInit = {}): Promise<Response> {
+  return fetch(url, {
+    ...options,
+    headers: getAdminClientHeaders({
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    }),
+  });
 }

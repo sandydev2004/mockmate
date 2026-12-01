@@ -1,4 +1,4 @@
-import { requireAdminPage } from "@/lib/admin-auth";
+import { getAdminPageContext } from "@/lib/admin-auth";
 import { getCurrentUser } from "@/lib/auth";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { PrivacyBanner } from "@/components/admin/PrivacyBanner";
@@ -39,14 +39,20 @@ export default async function AdminLayout({
     return <>{children}</>;
   }
 
-  const adminUser = await requireAdminPage(currentPath || "/admin");
+  const adminCtx = await getAdminPageContext(currentPath || "/admin");
 
   return (
     <AdminShell
       adminUser={{
-        email: adminUser.email,
-        role: adminUser.role,
-        full_name: adminUser.full_name,
+        email: adminCtx.user.email,
+        role: adminCtx.user.role,
+        full_name: adminCtx.user.full_name,
+      }}
+      authContext={{
+        authMethod: adminCtx.authMethod,
+        contextProof: adminCtx.contextProof,
+        mfaBypassInDev: adminCtx.mfaBypassInDev,
+        envBypassIgnored: adminCtx.envBypassIgnored,
       }}
     >
       <div className="space-y-6">

@@ -51,14 +51,18 @@ export const POST = withAdminApi(
 
     const { key, value } = validated.data;
 
-    // Modifying the global kill-switch requires fresh step-up authentication
-    if (key === "llm_kill_switch") {
-      if (!verifyStepUpAuth(req, adminUser.id)) {
-        return NextResponse.json(
-          { error: "Step-up authentication required to toggle global kill-switch", code: "STEP_UP_REQUIRED" },
-          { status: 401 }
-        );
-      }
+    // Modifying settings or toggling the global kill-switch requires fresh TOTP within 5 minutes
+    if (!verifyStepUpAuth(req, adminUser.id)) {
+      return NextResponse.json(
+        {
+          error:
+            key === "llm_kill_switch"
+              ? "Fresh 6-digit authenticator verification required to toggle global kill-switch"
+              : "Fresh 6-digit authenticator verification required to change platform settings",
+          code: "STEP_UP_REQUIRED",
+        },
+        { status: 401 }
+      );
     }
 
     const oldSettings = await getPlatformSettings();

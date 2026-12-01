@@ -1,6 +1,6 @@
 import * as React from "react";
 import { notFound, redirect } from "next/navigation";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getCurrentUser,
@@ -10,19 +10,37 @@ import {
   AuthTimeoutError,
 } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-
-const rscCache: <T extends (...args: any[]) => any>(fn: T) => T =
-  typeof (React as any).cache === "function"
-    ? (React as any).cache
-    : (fn) => fn;
 import {
   AdminPermission,
   AdminRole,
   hasPermission,
   isAdminRole,
 } from "@/lib/admin-permissions";
-import { ADMIN_CONFIG } from "@/lib/admin-config";
+import {
+  ADMIN_CONFIG,
+  evaluateAdminMfaRequirement,
+} from "@/lib/admin-config";
 import { getSafeAdminRedirectPath } from "@/lib/auth-guards";
+import { summarizeUserAgent } from "@/lib/admin-crypto";
+import {
+  ADMIN_CONTEXT_HEADER_NAME,
+  TRUSTED_DEVICE_COOKIE_NAME,
+  createAdminContextProof,
+  getUserSecurityVersion,
+  verifyTrustedDeviceContextToken,
+  verifyTrustedDeviceToken,
+} from "@/lib/admin-trusted-device";
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  SessionExpiredReason,
+  validateAdminSessionCookie,
+} from "@/lib/admin-sessions";
+import { verifyStepUpAuth } from "@/lib/step-up";
+
+const rscCache: <T extends (...args: any[]) => any>(fn: T) => T =
+  typeof (React as any).cache === "function"
+    ? (React as any).cache
+    : (fn) => fn;
 
 // In-memory rate limiting and lockout tracking
 interface LockoutRecord {
@@ -75,9 +93,6 @@ export function logAdminDenial(
   console.warn(parts.join(" | "));
 }
 
-/**
- * Checks temporary lockout after repeated failures (5 failures = 15m lockout).
- */
 export function isLockedOut(identifier: string): boolean {
   const rec = failureStore.get(identifier);
   if (!rec) return false;
@@ -102,9 +117,6 @@ export function clearFailures(identifier: string): void {
   failureStore.delete(identifier);
 }
 
-/**
- * Per-IP request limiter for administrative endpoints.
- */
 function checkAdminRateLimit(ip: string): boolean {
   const now = Date.now();
   const record = adminRateLimits.get(ip);
@@ -122,16 +134,12 @@ function checkAdminRateLimit(ip: string): boolean {
   return true;
 }
 
-/**
- * Validates IP against ADMIN_ALLOWED_IPS (if configured) with recovery token bypass.
- */
 function isIpAllowed(ip: string, req: NextRequest): boolean {
   const allowed = process.env.ADMIN_ALLOWED_IPS;
   if (!allowed || !allowed.trim()) {
-    return true; // No allowlist restriction configured
+    return true;
   }
 
-  // Super admin recovery bypass via secret token
   const recoveryToken = req.headers.get("x-admin-recovery-token");
   if (recoveryToken && recoveryToken === process.env.ADMIN_RECOVERY_KEY) {
     return true;
@@ -141,9 +149,6 @@ function isIpAllowed(ip: string, req: NextRequest): boolean {
   return list.includes(ip.toLowerCase()) || list.includes("127.0.0.1") || list.includes("::1");
 }
 
-/**
- * Strict Origin / CSRF validation for state-changing HTTP methods.
- */
 function verifyOrigin(req: NextRequest): boolean {
   const method = req.method.toUpperCase();
   if (["GET", "HEAD", "OPTIONS"].includes(method)) {
@@ -165,9 +170,6 @@ function verifyOrigin(req: NextRequest): boolean {
   }
 }
 
-/**
- * Applies security hardening headers to all admin responses.
- */
 export function applyAdminSecurityHeaders(res: NextResponse): NextResponse {
   res.headers.set(
     "Content-Security-Policy",
@@ -181,9 +183,6 @@ export function applyAdminSecurityHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
-/**
- * Masks candidate personal data by default (e.g. s***p@gmail.com).
- */
 export function maskEmail(email: string | null | undefined): string {
   if (!email || !email.includes("@")) return "masked@user";
   const [local, domain] = email.split("@");
@@ -193,51 +192,112 @@ export function maskEmail(email: string | null | undefined): string {
   return `${local[0]}***${local[local.length - 1]}@${domain}`;
 }
 
+export type AdminAuthMethod = "totp" | "trusted_device" | "dev_bypass";
+
 export interface VerifyAdminResult {
   user: CurrentUser | null;
   needsMfaEnrollment?: boolean;
 }
 
 export type VerifyAdminApiResult =
-  | { success: true; user: CurrentUser; needsMfa: false }
-  | { success: false; needsMfa: true; user: CurrentUser }
+  | {
+      success: true;
+      user: CurrentUser;
+      needsMfa: false;
+      authMethod: AdminAuthMethod;
+      trustedDeviceId?: string | null;
+      sessionId?: string | null;
+    }
+  | {
+      success: false;
+      needsMfa: true;
+      user: CurrentUser;
+      sessionExpired?: boolean;
+      expiredReason?: SessionExpiredReason;
+    }
   | { success: false; needsMfa: false; user: null };
+
+export interface VerifyAdminApiOptions {
+  /** Whether a trusted-device token/proof can substitute for live AAL2 (default: true). Must be false for registering new trusted devices or sensitive operations. */
+  allowTrustedDevice?: boolean;
+}
+
+async function resolveTrustedDeviceFromRequest(
+  req: NextRequest,
+  user: CurrentUser
+): Promise<{ valid: boolean; deviceId?: string }> {
+  const ua = req.headers.get("user-agent");
+  const rawDeviceCookie = req.cookies.get(TRUSTED_DEVICE_COOKIE_NAME)?.value;
+  if (rawDeviceCookie) {
+    const cookieCheck = await verifyTrustedDeviceToken(rawDeviceCookie, {
+      userId: user.id,
+      userEmail: user.email,
+      role: user.role,
+      userAgent: ua,
+      recordUseAudit: true,
+      req,
+    });
+    if (cookieCheck.valid && cookieCheck.device) {
+      return { valid: true, deviceId: cookieCheck.device.id };
+    }
+  }
+
+  const contextToken = req.headers.get(ADMIN_CONTEXT_HEADER_NAME);
+  if (contextToken) {
+    const ctxCheck = await verifyTrustedDeviceContextToken(contextToken, {
+      userId: user.id,
+      userEmail: user.email,
+      role: user.role,
+      userAgent: ua,
+      req,
+    });
+    if (ctxCheck.valid && ctxCheck.device) {
+      return { valid: true, deviceId: ctxCheck.device.id };
+    }
+  }
+
+  return { valid: false };
+}
 
 /**
  * Server-side helper for API routes:
- * Strictly verifies role (support, admin, super_admin), active status, IP allowlist, MFA/AAL2 status, and lockout.
- * Returns structured result indicating success, MFA requirement, or denial.
- * Logs exact failure reason on the server console only.
+ * Strictly verifies role, active status, IP allowlist, admin session lifetime (2h idle / 12h max),
+ * MFA/AAL2 OR valid same-device/same-user/same-role trusted device, and dev-only bypass rules.
  */
-export async function verifyAdminApiDetailed(req: NextRequest): Promise<VerifyAdminApiResult> {
+export async function verifyAdminApiDetailed(
+  req: NextRequest,
+  options?: VerifyAdminApiOptions
+): Promise<VerifyAdminApiResult> {
   const ip = getClientIp(req);
   const path = req.nextUrl?.pathname || req.url;
+  const allowTrustedDevice = options?.allowTrustedDevice !== false;
 
-  // 1. IP allowlist check
   if (!isIpAllowed(ip, req)) {
     logAdminDenial("IP not in allowed list (ADMIN_ALLOWED_IPS)", { ip, path });
     return { success: false, needsMfa: false, user: null };
   }
 
-  // 2. Lockout check
   if (isLockedOut(ip)) {
     logAdminDenial("IP temporarily locked out after repeated failed attempts", { ip, path });
     return { success: false, needsMfa: false, user: null };
   }
 
-  // 3. Rate limit check
   if (!checkAdminRateLimit(ip)) {
     logAdminDenial("Rate limit exceeded for IP", { ip, path });
     return { success: false, needsMfa: false, user: null };
   }
 
-  // 4. CSRF / Origin check
   if (!verifyOrigin(req)) {
     logAdminDenial("CSRF origin/host check failed", { ip, path });
     return { success: false, needsMfa: false, user: null };
   }
 
-  // 5. Test header simulation for non-production environments
+  const mfaReq = evaluateAdminMfaRequirement();
+  const rawAdminSessionCookie =
+    req.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value ||
+    req.headers.get("x-admin-session-token");
+
+  // Non-production test header simulation
   if (process.env.NODE_ENV !== "production" && req.headers.get("x-test-auth-role")) {
     const role = req.headers.get("x-test-auth-role") as any;
     const isSuspended = req.headers.get("x-test-auth-suspended") === "true";
@@ -263,15 +323,54 @@ export async function verifyAdminApiDetailed(req: NextRequest): Promise<VerifyAd
       is_suspended: false,
     };
 
-    if (!mfaEnrolled || aal !== "aal2") {
-      logAdminDenial(`Test user session not AAL2 (enrolled: ${mfaEnrolled}, aal: ${aal})`, { ip, path, role, aal });
-      return { success: false, needsMfa: true, user: testUser };
+    if (rawAdminSessionCookie) {
+      const sessCheck = await validateAdminSessionCookie(rawAdminSessionCookie, {
+        userId: testUser.id,
+        role: testUser.role,
+        touch: false,
+      });
+      if (sessCheck.status === "expired") {
+        return {
+          success: false,
+          needsMfa: true,
+          user: testUser,
+          sessionExpired: true,
+          expiredReason: sessCheck.reason,
+        };
+      }
     }
 
-    return { success: true, user: testUser, needsMfa: false };
+    if (mfaEnrolled && aal === "aal2") {
+      return { success: true, user: testUser, needsMfa: false, authMethod: "totp" };
+    }
+
+    if (allowTrustedDevice) {
+      const tdCheck = await resolveTrustedDeviceFromRequest(req, testUser);
+      if (tdCheck.valid) {
+        return {
+          success: true,
+          user: testUser,
+          needsMfa: false,
+          authMethod: "trusted_device",
+          trustedDeviceId: tdCheck.deviceId,
+        };
+      }
+    }
+
+    if (!mfaReq.requireMfa) {
+      return { success: true, user: testUser, needsMfa: false, authMethod: "dev_bypass" };
+    }
+
+    logAdminDenial(`Test user session not AAL2 (enrolled: ${mfaEnrolled}, aal: ${aal})`, {
+      ip,
+      path,
+      role,
+      aal,
+    });
+    return { success: false, needsMfa: true, user: testUser };
   }
 
-  // 6. Live Supabase Session & Role validation (using getUser() server-side)
+  // Live Supabase Session & Role validation (using getUser() server-side)
   const user = await getCurrentUser();
   if (!user) {
     logAdminDenial("No active Supabase session / unauthenticated request", { ip, path });
@@ -279,7 +378,13 @@ export async function verifyAdminApiDetailed(req: NextRequest): Promise<VerifyAd
   }
 
   if (user.is_suspended) {
-    logAdminDenial("Admin account is suspended", { ip, path, userId: user.id, email: user.email, role: user.role });
+    logAdminDenial("Admin account is suspended", {
+      ip,
+      path,
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    });
     return { success: false, needsMfa: false, user: null };
   }
 
@@ -294,37 +399,104 @@ export async function verifyAdminApiDetailed(req: NextRequest): Promise<VerifyAd
     return { success: false, needsMfa: false, user: null };
   }
 
-  // 7. Verify MFA (Supabase TOTP) & Assurance Level (AAL2)
-  try {
-    const supabase = await createClient();
-    const { data: aalData, error: aalErr } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aalErr) {
-      logAdminDenial("Failed to query authenticator assurance level from Supabase MFA", {
+  // Check admin session idle (2h) / max lifetime (12h) / revocation if session cookie present
+  let activeSessionId: string | null = null;
+  if (rawAdminSessionCookie) {
+    const sessCheck = await validateAdminSessionCookie(rawAdminSessionCookie, {
+      userId: user.id,
+      role: user.role,
+      touch: false,
+    });
+    if (sessCheck.status === "expired") {
+      logAdminDenial(`Admin session expired (${sessCheck.reason})`, {
         ip,
         path,
         userId: user.id,
         email: user.email,
         role: user.role,
-        error: aalErr,
       });
-      return { success: false, needsMfa: true, user };
+      return {
+        success: false,
+        needsMfa: true,
+        user,
+        sessionExpired: true,
+        expiredReason: sessCheck.reason,
+      };
+    }
+    if (sessCheck.status === "active" && sessCheck.payload) {
+      activeSessionId = sessCheck.payload.sid;
+    }
+  }
+
+  // Verify MFA (Supabase TOTP AAL2 OR valid trusted device OR dev-only bypass)
+  try {
+    const supabase = await createClient();
+    const { data: aalData, error: aalErr } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+
+    if (!aalErr && aalData?.currentLevel === "aal2") {
+      return {
+        success: true,
+        user,
+        needsMfa: false,
+        authMethod: "totp",
+        sessionId: activeSessionId,
+      };
     }
 
-    if (aalData?.currentLevel !== "aal2") {
-      logAdminDenial(
-        `Admin session is at level '${aalData?.currentLevel || "aal1"}' - AAL2 required (nextLevel: ${aalData?.nextLevel}). Admin must complete MFA enrollment/verification.`,
-        {
-          ip,
-          path,
-          userId: user.id,
-          email: user.email,
-          role: user.role,
-          aal: aalData?.currentLevel,
-        }
-      );
-      return { success: false, needsMfa: true, user };
+    if (allowTrustedDevice) {
+      const tdCheck = await resolveTrustedDeviceFromRequest(req, user);
+      if (tdCheck.valid) {
+        return {
+          success: true,
+          user,
+          needsMfa: false,
+          authMethod: "trusted_device",
+          trustedDeviceId: tdCheck.deviceId,
+          sessionId: activeSessionId,
+        };
+      }
     }
+
+    if (!mfaReq.requireMfa) {
+      return {
+        success: true,
+        user,
+        needsMfa: false,
+        authMethod: "dev_bypass",
+        sessionId: activeSessionId,
+      };
+    }
+
+    logAdminDenial(
+      aalErr
+        ? "Failed to query authenticator assurance level from Supabase MFA"
+        : `Admin session is at level '${aalData?.currentLevel || "aal1"}' - AAL2 or valid trusted device required.`,
+      {
+        ip,
+        path,
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        aal: aalData?.currentLevel,
+        error: aalErr,
+      }
+    );
+    return { success: false, needsMfa: true, user };
   } catch (err: any) {
+    if (allowTrustedDevice) {
+      const tdCheck = await resolveTrustedDeviceFromRequest(req, user);
+      if (tdCheck.valid) {
+        return {
+          success: true,
+          user,
+          needsMfa: false,
+          authMethod: "trusted_device",
+          trustedDeviceId: tdCheck.deviceId,
+          sessionId: activeSessionId,
+        };
+      }
+    }
+
     logAdminDenial("Exception during Supabase MFA assurance level check", {
       ip,
       path,
@@ -335,8 +507,6 @@ export async function verifyAdminApiDetailed(req: NextRequest): Promise<VerifyAd
     });
     return { success: false, needsMfa: true, user };
   }
-
-  return { success: true, user, needsMfa: false };
 }
 
 export async function verifyAdminApi(req: NextRequest): Promise<CurrentUser | null> {
@@ -355,11 +525,6 @@ export interface AdminMfaState {
   mfaFactorsMs: number;
 }
 
-/**
- * Per-request memoized (React cache) MFA verifier for /admin and /admin/mfa.
- * Guarantees AT MOST ONE mfa.getAuthenticatorAssuranceLevel() per request and runs
- * factor listing in parallel when needed (e.g. on /admin/mfa), with a 5-second timeout.
- */
 export const getAdminMfaState = rscCache(
   async (includeFactors: boolean = false): Promise<AdminMfaState> => {
     const t0 = performance.now();
@@ -419,12 +584,21 @@ export const getAdminMfaState = rscCache(
   }
 );
 
+export interface AdminPageContext {
+  user: CurrentUser;
+  authMethod: AdminAuthMethod;
+  trustedDeviceId: string | null;
+  sessionId: string | null;
+  contextProof: string;
+  mfaBypassInDev: boolean;
+  envBypassIgnored: boolean;
+}
+
 /**
- * Server-side helper for page/layout components:
- * Renders 404 if caller is not an admin.
- * If caller is an admin but has NOT enrolled in MFA / not at AAL2, redirects to /admin/mfa.
+ * Full page/layout guard returning authenticated admin context including trusted-device proof
+ * and dev bypass status.
  */
-export async function requireAdminPage(currentPath?: string): Promise<CurrentUser> {
+export async function getAdminPageContext(currentPath?: string): Promise<AdminPageContext> {
   const tGuard0 = performance.now();
 
   const tUser0 = performance.now();
@@ -465,10 +639,11 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
     notFound();
   }
 
-  // Detect whether caller is on or targeting /admin/mfa across currentPath and server headers
   let detectedPath = currentPath || "";
+  let uaHeader: string | null = null;
   try {
     const headersList = (await headers()) as any;
+    uaHeader = headersList.get("user-agent") || null;
     detectedPath =
       currentPath ||
       headersList.get("x-mockmate-path") ||
@@ -478,19 +653,36 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       "";
   } catch {}
 
+  const mfaReq = evaluateAdminMfaRequirement();
+  const secVer = await getUserSecurityVersion(user.id);
+  const uaSummary = summarizeUserAgent(uaHeader);
+
   const isMfaTarget =
     detectedPath === "/admin/mfa" ||
     detectedPath.startsWith("/admin/mfa/") ||
     detectedPath.startsWith("/admin/mfa?");
 
-  // If already on or targeting MFA page, allow rendering immediately without loop!
   if (isMfaTarget) {
     console.log(
       `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} totalMs=${Math.round(
         performance.now() - tGuard0
       )} outcome=allow_mfa_page`
     );
-    return user;
+    return {
+      user,
+      authMethod: "totp",
+      trustedDeviceId: null,
+      sessionId: null,
+      contextProof: createAdminContextProof({
+        userId: user.id,
+        role: user.role,
+        secVer,
+        uaSummary,
+        authMethod: "aal2",
+      }),
+      mfaBypassInDev: mfaReq.bypassActiveInDev,
+      envBypassIgnored: mfaReq.ignoredInNonDev,
+    };
   }
 
   const safeAdminRedirect = getSafeAdminRedirectPath(detectedPath, "/admin");
@@ -499,6 +691,40 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       ? `/admin/mfa?redirect=${encodeURIComponent(safeAdminRedirect)}`
       : "/admin/mfa?redirect=%2Fadmin";
 
+  let rawTrustedCookie: string | undefined;
+  let rawSessionCookie: string | undefined;
+  try {
+    const cookieStore = await cookies();
+    rawTrustedCookie = cookieStore.get(TRUSTED_DEVICE_COOKIE_NAME)?.value;
+    rawSessionCookie = cookieStore.get(ADMIN_SESSION_COOKIE_NAME)?.value;
+  } catch {}
+
+  // Validate admin session lifetime (2h idle / 12h max / revocation) before allowing page
+  let sessionId: string | null = null;
+  if (rawSessionCookie) {
+    const sessCheck = await validateAdminSessionCookie(rawSessionCookie, {
+      userId: user.id,
+      role: user.role,
+      touch: true,
+    });
+    if (sessCheck.status === "expired") {
+      console.log(
+        `[ADMIN_GUARD_TIMING] path=${detectedPath} outcome=session_expired reason=${sessCheck.reason}`
+      );
+      redirect(
+        `/admin/mfa?reason=session_expired&expired_type=${encodeURIComponent(
+          sessCheck.reason || "idle"
+        )}&redirect=${encodeURIComponent(safeAdminRedirect)}`
+      );
+    }
+    if (sessCheck.status === "active" && sessCheck.payload) {
+      sessionId = sessCheck.payload.sid;
+    }
+  }
+
+  let authMethod: AdminAuthMethod = "totp";
+  let trustedDeviceId: string | null = null;
+
   // Non-production test header check
   if (process.env.NODE_ENV !== "production") {
     try {
@@ -506,17 +732,81 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       if (headersList.get("x-test-auth-role")) {
         const mfa = headersList.get("x-test-auth-mfa-enrolled") !== "false";
         const aal = headersList.get("x-test-auth-aal") || "aal2";
-        if (!mfa || aal !== "aal2") {
-          logAdminDenial(`Test session is at '${aal}' (enrolled: ${mfa}). Redirecting to /admin/mfa`, {
-            path: detectedPath,
-            userId: user.id,
-            email: user.email,
-            role: user.role,
-            aal,
-          });
-          redirect(mfaRedirectUrl);
+        if (mfa && aal === "aal2") {
+          return {
+            user,
+            authMethod: "totp",
+            trustedDeviceId: null,
+            sessionId,
+            contextProof: createAdminContextProof({
+              userId: user.id,
+              role: user.role,
+              secVer,
+              uaSummary,
+              sessionId,
+              authMethod: "aal2",
+            }),
+            mfaBypassInDev: mfaReq.bypassActiveInDev,
+            envBypassIgnored: mfaReq.ignoredInNonDev,
+          };
         }
-        return user;
+
+        if (rawTrustedCookie) {
+          const tdCheck = await verifyTrustedDeviceToken(rawTrustedCookie, {
+            userId: user.id,
+            userEmail: user.email,
+            role: user.role,
+            userAgent: uaHeader,
+            recordUseAudit: true,
+          });
+          if (tdCheck.valid && tdCheck.device) {
+            return {
+              user,
+              authMethod: "trusted_device",
+              trustedDeviceId: tdCheck.device.id,
+              sessionId,
+              contextProof: createAdminContextProof({
+                userId: user.id,
+                deviceId: tdCheck.device.id,
+                role: user.role,
+                secVer,
+                uaSummary,
+                sessionId,
+                authMethod: "trusted_device",
+              }),
+              mfaBypassInDev: mfaReq.bypassActiveInDev,
+              envBypassIgnored: mfaReq.ignoredInNonDev,
+            };
+          }
+        }
+
+        if (!mfaReq.requireMfa) {
+          return {
+            user,
+            authMethod: "dev_bypass",
+            trustedDeviceId: null,
+            sessionId,
+            contextProof: createAdminContextProof({
+              userId: user.id,
+              role: user.role,
+              secVer,
+              uaSummary,
+              sessionId,
+              authMethod: "dev_bypass",
+            }),
+            mfaBypassInDev: true,
+            envBypassIgnored: false,
+          };
+        }
+
+        logAdminDenial(`Test session is at '${aal}' (enrolled: ${mfa}). Redirecting to /admin/mfa`, {
+          path: detectedPath,
+          userId: user.id,
+          email: user.email,
+          role: user.role,
+          aal,
+        });
+        redirect(mfaRedirectUrl);
       }
     } catch (err: any) {
       if (err?.digest?.startsWith("NEXT_REDIRECT")) {
@@ -525,17 +815,52 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
     }
   }
 
-  // Live Supabase MFA verification (single cached call + 5s timeout)
+  // Live Supabase MFA verification (single cached call + 5s timeout) OR trusted device OR dev-only bypass
   try {
     const mfaState = await getAdminMfaState(false);
     const totalMs = Math.round(performance.now() - tGuard0);
 
-    if (mfaState.aalError || mfaState.currentLevel !== "aal2") {
+    if (!mfaState.aalError && mfaState.currentLevel === "aal2") {
+      authMethod = "totp";
+      console.log(
+        `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${totalMs} aal=aal2 outcome=allow_admin`
+      );
+    } else if (rawTrustedCookie) {
+      const tdCheck = await verifyTrustedDeviceToken(rawTrustedCookie, {
+        userId: user.id,
+        userEmail: user.email,
+        role: user.role,
+        userAgent: uaHeader,
+        recordUseAudit: true,
+      });
+
+      if (tdCheck.valid && tdCheck.device) {
+        authMethod = "trusted_device";
+        trustedDeviceId = tdCheck.device.id;
+        console.log(
+          `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${Math.round(
+            performance.now() - tGuard0
+          )} aal=${mfaState.currentLevel || "aal1"} trustedDevice=valid outcome=allow_admin_trusted_device`
+        );
+      } else if (!mfaReq.requireMfa) {
+        authMethod = "dev_bypass";
+      } else {
+        console.log(
+          `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} trustedDevice=${tdCheck.reason} outcome=redirect_mfa`
+        );
+        redirect(mfaRedirectUrl);
+      }
+    } else if (!mfaReq.requireMfa) {
+      authMethod = "dev_bypass";
+      console.log(
+        `[ADMIN_GUARD_TIMING] path=${detectedPath} outcome=allow_admin_dev_bypass`
+      );
+    } else {
       console.log(
         `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${totalMs} aal=${mfaState.currentLevel || "aal1"} outcome=redirect_mfa`
       );
       logAdminDenial(
-        `Session is at '${mfaState.currentLevel || "aal1"}', AAL2 required. Redirecting admin to /admin/mfa`,
+        `Session is at '${mfaState.currentLevel || "aal1"}', AAL2 or trusted device required. Redirecting admin to /admin/mfa`,
         {
           path: detectedPath,
           userId: user.id,
@@ -547,10 +872,6 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
       );
       redirect(mfaRedirectUrl);
     }
-
-    console.log(
-      `[ADMIN_GUARD_TIMING] path=${detectedPath} userAndProfileMs=${userAndProfileMs} mfaAalMs=${mfaState.mfaAalMs} totalMs=${totalMs} aal=aal2 outcome=allow_admin`
-    );
   } catch (err: any) {
     if (err?.digest?.startsWith("NEXT_REDIRECT")) {
       throw err;
@@ -568,24 +889,45 @@ export async function requireAdminPage(currentPath?: string): Promise<CurrentUse
         performance.now() - tGuard0
       )} outcome=mfa_error`
     );
-    logAdminDenial("Exception querying MFA assurance level in requireAdminPage", {
-      path: detectedPath,
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      error: err,
-    });
     redirect(mfaRedirectUrl);
   }
 
-  return user;
+  const contextProof = createAdminContextProof({
+    userId: user.id,
+    deviceId: trustedDeviceId,
+    sessionId,
+    role: user.role,
+    secVer,
+    uaSummary,
+    authMethod: authMethod === "totp" ? "aal2" : authMethod,
+  });
+
+  return {
+    user,
+    authMethod,
+    trustedDeviceId,
+    sessionId,
+    contextProof,
+    mfaBypassInDev: mfaReq.bypassActiveInDev,
+    envBypassIgnored: mfaReq.ignoredInNonDev,
+  };
+}
+
+/**
+ * Backwards-compatible wrapper for server components.
+ */
+export async function requireAdminPage(currentPath?: string): Promise<CurrentUser> {
+  const ctx = await getAdminPageContext(currentPath);
+  return ctx.user;
 }
 
 /**
  * Higher-order wrapper for admin API endpoints.
  * Enforces:
  * - 404 masking for unauthorized/non-admin requests
- * - Least-privilege permission checks (returns 403 if authenticated admin lacks permission)
+ * - MFA / trusted-device / session lifetime validation
+ * - Optional fresh TOTP enforcement (rejects trusted-device bypass for sensitive operations)
+ * - Least-privilege permission checks
  * - Security response headers
  */
 export function withAdminApi(
@@ -593,15 +935,40 @@ export function withAdminApi(
   options?: {
     requiredPermission?: AdminPermission;
     minRole?: AdminRole;
+    allowTrustedDevice?: boolean;
+    requireFreshTotp?: boolean;
   }
 ) {
   return async (req: NextRequest, ...args: any[]) => {
     const requestId = `req_${crypto.randomUUID().slice(0, 8)}`;
     const path = req.nextUrl?.pathname || req.url;
-    const authResult = await verifyAdminApiDetailed(req);
+
+    const authResult = await verifyAdminApiDetailed(req, {
+      allowTrustedDevice: options?.allowTrustedDevice,
+    });
 
     if (!authResult.success) {
       if (authResult.needsMfa) {
+        if (authResult.sessionExpired) {
+          console.warn(
+            `[ADMIN_API_SESSION_EXPIRED] [${requestId}] path=${path} user=${authResult.user.email} reason=${authResult.expiredReason}`
+          );
+          const res = NextResponse.json(
+            {
+              error: "Your admin session has expired. Please verify your authenticator code again.",
+              code: "ADMIN_SESSION_EXPIRED",
+              expired_reason: authResult.expiredReason || "idle",
+              mfa_required: true,
+              redirect: `/admin/mfa?reason=session_expired&expired_type=${encodeURIComponent(
+                authResult.expiredReason || "idle"
+              )}`,
+              request_id: requestId,
+            },
+            { status: 401 }
+          );
+          return applyAdminSecurityHeaders(res);
+        }
+
         console.warn(
           `[ADMIN_API_MFA_REQUIRED] [${requestId}] [MFA_REQUIRED] path=${path} user=${authResult.user.email} status=403`
         );
@@ -618,7 +985,6 @@ export function withAdminApi(
         return applyAdminSecurityHeaders(res);
       }
 
-      // Strict 404 masking: non-admins and unauthenticated receive 404 with request ID
       console.warn(`[ADMIN_API_DENIED] [${requestId}] [ADMIN_404] path=${path} status=404`);
       const res = NextResponse.json(
         { error: "Not Found", code: "ADMIN_404", request_id: requestId },
@@ -629,7 +995,6 @@ export function withAdminApi(
 
     const adminUser = authResult.user;
 
-    // Role / Permission check
     if (options?.requiredPermission) {
       if (!hasPermission(adminUser.role, options.requiredPermission)) {
         console.warn(
@@ -648,9 +1013,24 @@ export function withAdminApi(
       }
     }
 
+    if (options?.requireFreshTotp) {
+      if (!verifyStepUpAuth(req, adminUser.id)) {
+        const res = NextResponse.json(
+          {
+            error: "Fresh 6-digit authenticator verification (within 5 minutes) is required for this sensitive action.",
+            code: "STEP_UP_REQUIRED",
+            request_id: requestId,
+          },
+          { status: 401 }
+        );
+        return applyAdminSecurityHeaders(res);
+      }
+    }
+
     try {
       const response = await handler(adminUser, req, ...args);
       response.headers.set("x-request-id", requestId);
+      response.headers.set("x-admin-auth-method", authResult.authMethod);
       return applyAdminSecurityHeaders(response);
     } catch (err: any) {
       console.error(

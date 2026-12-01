@@ -8,7 +8,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
 import {
   AdminBadge,
@@ -56,9 +56,8 @@ export default function AdminIntegrityQueuePage() {
   const handleQuickVerdict = async (interviewId: string, verdict: "approved" | "flagged") => {
     setActionId(interviewId);
     try {
-      const res = await fetch(`/api/admin/interviews/${interviewId}`, {
+      const res = await adminMutate(`/api/admin/interviews/${interviewId}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "review",
           verdict,

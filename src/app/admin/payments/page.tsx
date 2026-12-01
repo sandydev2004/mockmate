@@ -11,7 +11,7 @@ import {
   XCircle,
   IndianRupee,
 } from "lucide-react";
-import { adminFetch } from "@/lib/admin-fetch";
+import { adminFetch, adminMutate } from "@/lib/admin-fetch";
 import { AdminErrorState } from "@/components/admin/AdminErrorState";
 import {
   AdminBadge,
@@ -20,6 +20,7 @@ import {
   AdminTableSkeleton,
 } from "@/components/admin/AdminUi";
 import { useAdminToast } from "@/components/admin/AdminToast";
+import { StepUpTotpModal } from "@/components/admin/StepUpTotpModal";
 import { Skeleton } from "@/components/loading";
 
 interface PaymentRow {
@@ -68,6 +69,7 @@ export default function AdminPaymentsPage() {
   const [grantReason, setGrantReason] = useState("");
   const [grantError, setGrantError] = useState("");
   const [grantLoading, setGrantLoading] = useState(false);
+  const [stepUpPendingGrant, setStepUpPendingGrant] = useState(false);
 
   const fetchPayments = async () => {
     if (payments.length === 0) setLoading(true);
@@ -129,16 +131,19 @@ export default function AdminPaymentsPage() {
     setGrantLoading(true);
     setGrantError("");
     try {
-      const res = await fetch("/api/admin/payments", {
+      const res = await adminMutate("/api/admin/payments", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           payment_id: selectedPayment.id,
           credits_to_add: grantCredits,
           reason: grantReason.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && data?.code === "STEP_UP_REQUIRED") {
+        setStepUpPendingGrant(true);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Failed to grant credits");
 
       toast.success(data.message || "Credits granted and transaction settled.");
@@ -420,6 +425,17 @@ export default function AdminPaymentsPage() {
           </div>
         </div>
       )}
+
+      <StepUpTotpModal
+        open={stepUpPendingGrant}
+        title="Verify Authenticator for Bulk Credit Fulfillment"
+        description="Manually granting 20 or more credits requires a fresh 6-digit authenticator code (valid for 5 minutes)."
+        onClose={() => setStepUpPendingGrant(false)}
+        onVerified={() => {
+          setStepUpPendingGrant(false);
+          handleManualGrant();
+        }}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/admin-permissions";
 import { getSafeAdminRedirectPath } from "@/lib/auth-guards";
+import { getTrustedDeviceDays } from "@/lib/admin-config";
 import { AdminMfaEnrollment } from "@/components/admin/AdminMfaEnrollment";
 import { MfaErrorBoundary } from "@/components/admin/MfaErrorBoundary";
 import { logAdminDenial, getAdminMfaState } from "@/lib/admin-auth";
@@ -15,6 +16,8 @@ interface PageProps {
     redirect?: string;
     setup?: string;
     reset?: string;
+    reason?: string;
+    expired_type?: string;
   }>;
 }
 
@@ -90,6 +93,9 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
   const redirectPath = getSafeAdminRedirectPath(resolvedSearchParams?.redirect, "/admin");
   const forceSetup =
     resolvedSearchParams?.setup === "true" || resolvedSearchParams?.reset === "true";
+  const isSessionExpired = resolvedSearchParams?.reason === "session_expired";
+  const expiredType = isSessionExpired ? resolvedSearchParams?.expired_type || "idle" : null;
+  const trustedDeviceDays = getTrustedDeviceDays();
 
   // Pre-check server MFA state via shared React cache (parallel AAL + factors, 5s timeout)
   let initialExistingFactorId: string | null = null;
@@ -99,7 +105,8 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
   const tMfa0 = performance.now();
   try {
     const mfaState = await getAdminMfaState(true);
-    if (mfaState.currentLevel === "aal2" && !forceSetup) {
+    // Do NOT auto-redirect if admin arrived here due to session expiry (2h idle / 12h max / revoked)
+    if (mfaState.currentLevel === "aal2" && !forceSetup && !isSessionExpired) {
       console.log(
         `[ADMIN_GUARD_TIMING] path=/admin/mfa mfaAalMs=${mfaState.mfaAalMs} mfaFactorsMs=${mfaState.mfaFactorsMs} outcome=already_aal2_redirect`
       );
@@ -117,18 +124,15 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
     console.log(
       `[ADMIN_GUARD_TIMING] path=/admin/mfa mfaAalMs=${mfaState.mfaAalMs} mfaFactorsMs=${mfaState.mfaFactorsMs} totalMs=${Math.round(
         performance.now() - tMfa0
-      )} hasFactor=${Boolean(initialExistingFactorId)} mfaDisabled=${initialMfaDisabled} outcome=render_mfa_page`
+      )} hasFactor=${Boolean(initialExistingFactorId)} mfaDisabled=${initialMfaDisabled} sessionExpired=${isSessionExpired} outcome=render_mfa_page`
     );
   } catch (err: any) {
     if (err?.digest?.startsWith("NEXT_REDIRECT")) {
       throw err;
     }
-    console.warn(
-      `[ADMIN_GUARD_TIMING] path=/admin/mfa totalMs=${Math.round(
-        performance.now() - tMfa0
-      )} outcome=mfa_init_warn error=${err?.message || err}`
-    );
-    initialServerError = err?.message || "Timed out checking 2-step login status. Please retry.";
+    console.warn("[MFA_PAGE_PRECHECK_WARN]", err?.message || err);
+    initialServerError =
+      "Unable to reach authentication service within 5 seconds. Please verify below or click Retry.";
   }
 
   return (
@@ -141,6 +145,8 @@ export default async function AdminMfaPage({ searchParams }: PageProps) {
         initialExistingFactorId={initialExistingFactorId}
         initialMfaDisabled={initialMfaDisabled}
         initialServerError={initialServerError}
+        sessionExpiredReason={expiredType}
+        trustedDeviceDays={trustedDeviceDays}
       />
     </MfaErrorBoundary>
   );

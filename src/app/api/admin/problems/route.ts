@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logAdminAction } from "@/lib/audit";
 import { DSA_PROBLEMS } from "@/lib/dsa-problems";
 import { z } from "zod";
+import { verifyStepUpAuth } from "@/lib/step-up";
 
 export const dynamic = "force-dynamic";
 
@@ -185,6 +186,13 @@ export const POST = withAdminApi(async (adminUser, req: NextRequest) => {
 });
 
 export const DELETE = withAdminApi(async (adminUser, req: NextRequest) => {
+  if (!verifyStepUpAuth(req, adminUser.id)) {
+    return NextResponse.json(
+      { error: "Step-up authentication required to delete platform problem data", code: "STEP_UP_REQUIRED" },
+      { status: 401 }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
 

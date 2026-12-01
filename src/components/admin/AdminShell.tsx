@@ -22,10 +22,16 @@ import {
   X,
   CheckCircle2,
   ArrowLeft,
+  ShieldCheck,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AdminToastProvider } from "@/components/admin/AdminToast";
 import { AdminBadge, AdminTooltip } from "@/components/admin/AdminUi";
+import {
+  getAdminClientHeaders,
+  setAdminClientAuthContext,
+} from "@/lib/admin-fetch";
+import { StepUpTotpModal } from "@/components/admin/StepUpTotpModal";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -33,6 +39,12 @@ interface AdminShellProps {
     email?: string;
     role?: string;
     full_name?: string;
+  };
+  authContext?: {
+    authMethod?: "totp" | "trusted_device" | "dev_bypass";
+    contextProof?: string;
+    mfaBypassInDev?: boolean;
+    envBypassIgnored?: boolean;
   };
 }
 
@@ -64,6 +76,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/ai-settings", label: "AI & Platform", icon: Cpu },
       { href: "/admin/problems", label: "DSA Problems", icon: Code2 },
       { href: "/admin/audit", label: "Audit Trail", icon: FileCheck2 },
+      { href: "/admin/security", label: "Admin Security", icon: ShieldCheck },
       { href: "/admin/system-check", label: "System Check", icon: CheckCircle2 },
     ],
   },
@@ -78,6 +91,7 @@ function getPageTitle(path: string | null): string {
   if (path.startsWith("/admin/ai-settings")) return "AI & Platform";
   if (path.startsWith("/admin/problems")) return "DSA Problems";
   if (path.startsWith("/admin/audit")) return "Audit Trail";
+  if (path.startsWith("/admin/security")) return "Admin Security";
   if (path.startsWith("/admin/system-check")) return "System Diagnostics";
   if (path.startsWith("/admin/mfa")) return "2-Step MFA";
   return "Admin Console";
@@ -92,11 +106,100 @@ function getInitials(name?: string, email?: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-export function AdminShell({ children, adminUser }: AdminShellProps) {
+export function AdminShell({ children, adminUser, authContext }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [pendingExportType, setPendingExportType] = useState<string | null>(null);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+
+  if (typeof window !== "undefined" && authContext) {
+    setAdminClientAuthContext({
+      contextProof: authContext.contextProof,
+      authMethod: authContext.authMethod,
+    });
+  }
+
+  useEffect(() => {
+    if (authContext) {
+      setAdminClientAuthContext({
+        contextProof: authContext.contextProof,
+        authMethod: authContext.authMethod,
+      });
+    }
+  }, [authContext]);
+
+  useEffect(() => {
+    let lastTouch = 0;
+    const touchSession = async () => {
+      const now = Date.now();
+      if (now - lastTouch < 4 * 60 * 1000) return;
+      lastTouch = now;
+      try {
+        const res = await fetch("/api/admin/auth/session", {
+          method: "POST",
+          headers: getAdminClientHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            action: "touch",
+            authMethod: authContext?.authMethod || "totp",
+          }),
+        });
+        if (res.status === 401) {
+          const body = await res.json().catch(() => ({}));
+          if (body?.code === "ADMIN_SESSION_EXPIRED") {
+            const expType = encodeURIComponent(body?.expired_reason || "idle");
+            window.location.href = `/admin/mfa?reason=session_expired&expired_type=${expType}&redirect=${encodeURIComponent(
+              pathname || "/admin"
+            )}`;
+          }
+        }
+      } catch {}
+    };
+
+    touchSession();
+    const onActivity = () => {
+      touchSession();
+    };
+    window.addEventListener("pointerdown", onActivity, { passive: true });
+    window.addEventListener("keydown", onActivity, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onActivity);
+      window.removeEventListener("keydown", onActivity);
+    };
+  }, [authContext?.authMethod, pathname]);
+
+  const handleExportCsv = async (exportType: string) => {
+    try {
+      const res = await fetch(`/api/admin/export?type=${encodeURIComponent(exportType)}`, {
+        headers: getAdminClientHeaders(),
+      });
+      if (res.status === 401) {
+        const body = await res.json().catch(() => ({}));
+        if (body?.code === "STEP_UP_REQUIRED") {
+          setPendingExportType(exportType);
+          setStepUpOpen(true);
+          return;
+        }
+        if (body?.code === "ADMIN_SESSION_EXPIRED") {
+          window.location.href = `/admin/mfa?reason=session_expired&redirect=${encodeURIComponent(
+            pathname || "/admin"
+          )}`;
+          return;
+        }
+      }
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mockmate_${exportType}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {}
+  };
 
   useEffect(() => {
     try {
@@ -273,30 +376,30 @@ export function AdminShell({ children, adminUser }: AdminShellProps) {
               <div className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
                 Exports
               </div>
-              <a
-                href="/api/admin/export?type=users"
-                download
-                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              <button
+                type="button"
+                onClick={() => handleExportCsv("users")}
+                className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>Users CSV</span>
-              </a>
-              <a
-                href="/api/admin/export?type=interviews"
-                download
-                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportCsv("interviews")}
+                className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>Interviews CSV</span>
-              </a>
-              <a
-                href="/api/admin/export?type=payments"
-                download
-                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportCsv("payments")}
+                className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-muted-foreground hover:text-foreground hover:bg-muted min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>Payments CSV</span>
-              </a>
+              </button>
             </div>
           )}
         </nav>
@@ -430,6 +533,24 @@ export function AdminShell({ children, adminUser }: AdminShellProps) {
           </main>
         </div>
       </div>
+
+      <StepUpTotpModal
+        open={stepUpOpen}
+        title="Verify Authenticator for Data Export"
+        description="Exporting platform CSV records requires a fresh 6-digit authenticator code (valid for 5 minutes)."
+        onClose={() => {
+          setStepUpOpen(false);
+          setPendingExportType(null);
+        }}
+        onVerified={() => {
+          const target = pendingExportType;
+          setStepUpOpen(false);
+          setPendingExportType(null);
+          if (target) {
+            handleExportCsv(target);
+          }
+        }}
+      />
     </AdminToastProvider>
   );
 }
